@@ -1273,6 +1273,11 @@ function applyCurrentSignerDecline(
   });
 }
 
+async function isManualGmailEnvelope(envelopeId: string, database: DbExecutor): Promise<boolean> {
+  const row = await queryOne<{ found: boolean }>(database, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE envelope_id = $1 AND event = 'sent' AND metadata->>'manualDelivery' = 'true') AS found`, [envelopeId]);
+  return row?.found === true;
+}
+
 async function sendCompletionEmails(input: {
   attachments: {
     recipientCertificate: Uint8Array;
@@ -1286,6 +1291,7 @@ async function sendCompletionEmails(input: {
   sender: SenderRow;
   signers: Array<ReturnType<typeof signerRecordSchema.parse>>;
 }) {
+  if (await isManualGmailEnvelope(input.envelopeId, input.database ?? getDb())) return;
   const fileNameStem =
     sanitizeFileNameSegment(input.envelopeTitle) ||
     `envelope-${input.envelopeId}`;
@@ -3220,7 +3226,7 @@ async function submitSigningOnce(
       // Nobody to invite while others in this step are still signing. In
       // an embedded envelope nobody is emailed: the app starts the next
       // step's turns, and the signer.signed webhook shows who is next.
-      const invitations = embedded ? [] : nextSignerDeliveries;
+      const invitations = embedded || (await isManualGmailEnvelope(context.envelope.id, database)) ? [] : nextSignerDeliveries;
       // The signature is saved by now, so a failed lookup only leaves the
       // invitations without the name of who each is for.
       const sharingEmail =
@@ -3971,6 +3977,7 @@ async function declineSigningOnce(
   });
 
   try {
+    if (!(await isManualGmailEnvelope(context.envelope.id, database))) {
     const delivery = await emailService.send(
       buildDeclineNotificationEmail({
         branding: await getBranding(),
@@ -3994,6 +4001,7 @@ async function declineSigningOnce(
       },
       database,
     );
+    }
   } catch (error) {
     console.error(
       `Failed to send decline notification for envelope ${context.envelope.id}:`,

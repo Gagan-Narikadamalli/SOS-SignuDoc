@@ -156,6 +156,7 @@ import { escapeHtml } from "./utils/html.ts";
 import { hasEmbedOrigins, isEmbeddedEnvelope } from "./embedding.ts";
 import { releaseSentWebhook } from "./webhooks/outbox.ts";
 import { type DateFormat } from "./signing-date.ts";
+import { createRecipientDownloadLink } from "./downloads.ts";
 
 type CreateDraftEnvelopeOptions = {
   database?: DbPool;
@@ -3747,6 +3748,10 @@ export async function correctSentEnvelopeSigner(
 ): Promise<CorrectSentSignerResult> {
   const parsedInput = correctSentSignerSchema.parse(input);
 
+  if (await isManualDeliveryEnvelope(envelopeId, database)) {
+    throw new EnvelopeMutationError("For a manual invitation, void this envelope and create a corrected draft rather than emailing a correction.", 409);
+  }
+
   if (await isEmbeddedEnvelope(envelopeId, database, userId)) {
     throw new EnvelopeMutationError(EMBEDDED_SIGNER_CORRECTION_MESSAGE, 409);
   }
@@ -5163,6 +5168,23 @@ export async function prepareManualSigningDrafts(userId: string, envelopeId: str
       await recordAuditEvent({ envelopeId, actorType: "sender", actorEmail: senderEmail, event: "reminded_manual", createdAt: now, metadata: { manualDelivery: true, signerId: signer.id, signerEmail: signer.email, signerName: signer.name } }, tx);
       const message = buildSigningInvitationEmail({ branding, envelopeTitle: envelope.title, expiresAt: envelope.expiresAt, senderName, signerEmail: signer.email, signerName: signer.name, role: signer.role, signingUrl: link.url });
       drafts.push({ to: message.to, subject: message.subject, body: message.textBody });
+    }
+    return drafts;
+  }, database);
+}
+
+/** Completed copies use the same recipient-scoped links as automatic delivery. */
+export async function prepareManualCompletionDrafts(userId: string, envelopeId: string, database: DbPool = getDb()) {
+  return withTransaction(async (tx) => {
+    const envelope = await queryOne<{ title: string; status: string }>(tx, `SELECT title, status FROM envelopes WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, [envelopeId, userId]);
+    if (!envelope) throw new EnvelopeMutationError("Envelope not found.", 404);
+    if (envelope.status !== "completed" || !(await isManualDeliveryEnvelope(envelopeId, tx))) throw new EnvelopeMutationError("This envelope is not a completed manual-delivery envelope.", 409);
+    const recipients = await queryMany<{ id: string; email: string; name: string }>(tx, `SELECT id, email, name FROM signers WHERE envelope_id = $1 ORDER BY sign_order`, [envelopeId]);
+    const drafts = [];
+    for (const recipient of recipients) {
+      const signed = await createRecipientDownloadLink({ envelopeId, signerId: recipient.id, fileType: "signed" }, { database: tx });
+      const evidence = await createRecipientDownloadLink({ envelopeId, signerId: recipient.id, fileType: "evidence" }, { database: tx });
+      drafts.push({ to: recipient.email, subject: `Completed: ${envelope.title}`, body: `Hello ${recipient.name},\n\nYour document has been completed. Use the private links below to download your signed PDF and completion certificate.\n\nSigned PDF: ${signed.url}\nCertificate: ${evidence.url}\n\nPlease do not forward these links.\n\nThank you.` });
     }
     return drafts;
   }, database);

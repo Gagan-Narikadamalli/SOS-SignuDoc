@@ -2271,6 +2271,7 @@ function describeSignerEvidence(
 function describeEventEvidence(event: AuditEventRecord): string[] {
   const details: string[] = [];
   const metadata = event.metadata ?? {};
+  if (metadata.manualDelivery === true) details.push("Signing link prepared for manual Gmail delivery; email transmission not verified.");
 
   if (event.ipAddress || event.userAgent) {
     details.push(
