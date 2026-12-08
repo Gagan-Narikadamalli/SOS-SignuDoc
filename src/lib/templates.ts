@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { PDFDocument } from "pdf-lib";
+import { getDisplayedPageGeometry } from "./services/pdf-page-geometry.ts";
+import { senderFieldsSchema, fillSenderFields, type SenderField } from "./sender-prefill.ts";
 
 import {
   type DbExecutor,
@@ -89,6 +92,7 @@ async function assertRoomForTemplate(
 }
 
 type TemplateRow = {
+  senderFields?: unknown;
   createdAt: number;
   fields: unknown;
   id: string;
@@ -111,6 +115,7 @@ export type TemplateListItem = {
 
 /** What the "use this template" form needs. */
 export type UseTemplateData = {
+  senderFields?: SenderField[];
   fieldCountLabel: string;
   id: string;
   name: string;
@@ -134,6 +139,7 @@ const TEMPLATE_COLUMNS = `
   page_count AS "pageCount",
   roles,
   fields,
+  COALESCE(to_jsonb(templates)->'sender_fields', '[]'::jsonb) AS "senderFields",
   source_pdf_key AS "sourcePdfKey",
   source_pdf_filename AS "sourcePdfFilename",
   created_at AS "createdAt"
@@ -380,6 +386,8 @@ export async function getTemplateForBulkSend(
   }
 
   const roles = templateRolesSchema.safeParse(row.roles);
+  const senderFields = senderFieldsSchema.parse(row.senderFields ?? []);
+  if (checkDropdownReadability && senderFields.length) throw new TemplateError("This template has sender-filled fields. Use it individually and complete those fields before sending.", 400);
 
   if (!roles.success) {
     throw new TemplateError(UNUSABLE_TEMPLATE_MESSAGE, 409);
@@ -413,6 +421,7 @@ export async function getTemplateForBulkSend(
     roles: roles.data,
     sourcePdfFilename: row.sourcePdfFilename,
     sourcePdfKey: row.sourcePdfKey,
+    senderFields,
   };
 }
 
@@ -435,6 +444,7 @@ export async function getUseTemplateDataForUser(
     name: template.name,
     pageCountLabel: template.pageCountLabel,
     roles: template.roles,
+    senderFields: template.senderFields,
   };
 }
 
@@ -661,6 +671,12 @@ export async function createDraftFromTemplate(
     throw error;
   }
 
+  const senderFields = senderFieldsSchema.parse(template.senderFields ?? []);
+  if (senderFields.length) {
+    try { sourcePdf = await fillSenderFields(sourcePdf, senderFields, parsedInput.senderValues ?? {}); }
+    catch (error) { throw new TemplateError(error instanceof Error ? error.message : "Could not fill the template.", 400); }
+  }
+
   const draft = await createDraftEnvelope(
     userId,
     {
@@ -777,4 +793,25 @@ export async function deleteTemplate(
     templateId,
     userId,
   ]);
+}
+
+export async function getTemplateSourceForSender(userId: string, templateId: string, database: DbExecutor = getDb()) {
+  const template = await getTemplateRow(userId, templateId, database);
+  if (!template) throw new TemplateError("Template not found.", 404);
+  const pdf = (await createStorageService().getObject(template.sourcePdfKey)).body;
+  return { pdf, filename: template.sourcePdfFilename, fields: senderFieldsSchema.parse(template.senderFields ?? []) };
+}
+export async function getSenderFieldLayout(userId: string, templateId: string) {
+  const source = await getTemplateSourceForSender(userId, templateId);
+  const doc = await PDFDocument.load(source.pdf);
+  return { fields: source.fields, pages: doc.getPages().map((page) => { const g = getDisplayedPageGeometry(page); return { width: g.widthPt, height: g.heightPt }; }) };
+}
+export async function saveSenderFieldLayout(userId: string, templateId: string, input: unknown) {
+  const fields = senderFieldsSchema.parse(input);
+  const source = await getTemplateSourceForSender(userId, templateId);
+  const doc = await PDFDocument.load(source.pdf);
+  if (fields.some(f => f.page > doc.getPageCount())) throw new TemplateError("A sender field is outside the PDF.", 400);
+  const result = await getDb().query("UPDATE templates SET sender_fields = $1::jsonb WHERE id = $2 AND user_id = $3", [JSON.stringify(fields), templateId, userId]);
+  if (result.rowCount !== 1) throw new TemplateError("Template not found.", 404);
+  return fields;
 }

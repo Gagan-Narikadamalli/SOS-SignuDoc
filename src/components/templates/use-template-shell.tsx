@@ -15,6 +15,8 @@ import {
   signerIdentityKey,
 } from "@/lib/schemas/signer";
 import type { UseTemplateData } from "@/lib/templates";
+import { SenderPrefillPanel } from "./sender-prefill-panel";
+import type { SenderField } from "@/lib/sender-prefill";
 
 type UseTemplateShellProps = {
   /** Shown in place of the form when the template cannot be used. */
@@ -95,6 +97,8 @@ export function UseTemplateShell({
   const [people, setPeople] = useState<Person[]>(() =>
     (template?.roles ?? []).map(() => ({ email: "", name: "" })),
   );
+  const [senderFields, setSenderFields] = useState<SenderField[]>(template?.senderFields ?? []);
+  const [senderValues, setSenderValues] = useState<Record<string, string>>({});
   const [showErrors, setShowErrors] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -120,7 +124,7 @@ export function UseTemplateShell({
   const titleError =
     title.trim().length === 0 ? "Give the envelope a title" : undefined;
   const canSubmit =
-    !titleError && errors.every((error) => !error.name && !error.email);
+    !titleError && errors.every((error) => !error.name && !error.email) && senderFields.every(f => Boolean(senderValues[f.key]?.trim()));
 
   function updatePerson(index: number, patch: Partial<Person>) {
     setSubmitError(null);
@@ -144,7 +148,7 @@ export function UseTemplateShell({
 
     try {
       const response = await fetch(`/api/templates/${template.id}/use`, {
-        body: JSON.stringify({ signers: people, title }),
+        body: JSON.stringify({ signers: people, title, senderValues }),
         headers: { "content-type": "application/json" },
         method: "POST",
       });
@@ -316,6 +320,7 @@ export function UseTemplateShell({
           </ol>
         </div>
 
+        <SenderPrefillPanel templateId={template.id} fields={senderFields} onFieldsChange={setSenderFields} values={senderValues} onValuesChange={setSenderValues} roles={template.roles.map(role => role.name)} onAiFill={(result) => { setPeople(current => current.map((person, i) => ({name: result.people[i]?.name || person.name, email: result.people[i]?.email || person.email}))); if (result.title) setTitle(result.title); }} disabled={isSubmitting} />
         <p className="text-sm leading-6 text-(--secondary)">
           Nothing is sent yet. You will see the review step next, where you can
           still change the fields, add people who get a copy, or add an extra

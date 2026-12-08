@@ -83,6 +83,7 @@ export const saveTemplateSchema = z.object({
 
 /** Starting an envelope from a template: who fills each role, in order. */
 export const useTemplateSchema = z.object({
+  senderValues: z.record(z.string().max(64), z.string().max(400)).optional(),
   signers: z
     .array(
       z.object({

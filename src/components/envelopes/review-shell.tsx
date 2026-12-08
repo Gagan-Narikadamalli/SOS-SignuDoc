@@ -320,6 +320,7 @@ export function ReviewShell({
               />
             </div>
             <div className="space-y-1.5">
+              <a className="text-sm font-semibold underline" href={`/api/envelopes/${envelopeId}/document`} target="_blank" rel="noopener noreferrer">Preview full PDF ↗</a>
               <h2 className="text-[1.375rem] font-extrabold leading-tight text-(--fg)">
                 {activeRecord.title}
               </h2>
