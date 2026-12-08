@@ -172,6 +172,8 @@ type CreateDraftEnvelopeInput = {
 };
 
 type SendDraftEnvelopeInput = {
+  /** Manual invitation: the sender opens Gmail and sends the link. */
+  manualDelivery?: boolean;
   /** The API key that sent it, recorded in the audit trail. */
   apiKeyId?: string | null;
   /**
@@ -508,6 +510,7 @@ export type EnvelopeDetailDeadline = {
 };
 
 export type EnvelopeDetailData = {
+  manualDelivery?: boolean;
   /** People who get a copy of the finished document without signing. */
   copyRecipients: readonly CopyRecipientRecord[];
   createdAt: number;
@@ -1876,6 +1879,7 @@ export function buildTimelineDescription(event: AuditEventRecord): string {
     case "created":
       return "Envelope created";
     case "sent": {
+      if (event.metadata?.manualDelivery === true) return "Signing invitations prepared for manual email (delivery not confirmed)";
       // A first step of several signers names them all.
       const stepEntries: unknown[] = Array.isArray(event.metadata?.stepSigners)
         ? event.metadata.stepSigners
@@ -1922,7 +1926,7 @@ export function buildTimelineDescription(event: AuditEventRecord): string {
         ? `Rejected by ${targetLabel} — ${declineReason}`
         : `Rejected by ${targetLabel}`;
     case "reminded_manual":
-      return `Manual reminder sent to ${targetLabel}`;
+      return event.metadata?.manualDelivery === true ? `New signing link prepared for ${targetLabel} (delivery not confirmed)` : `Manual reminder sent to ${targetLabel}`;
     case "reminded_auto":
       return `Automatic reminder sent to ${targetLabel}`;
     case "consented":
@@ -2415,6 +2419,7 @@ export async function getEnvelopeDetailDataForUser(
         ? { expired, expiresAt: envelope.expiresAt ?? null }
         : null,
     delivery: envelope.delivery ?? "email",
+    manualDelivery: auditEvents.some((event) => event.event === "sent" && event.metadata?.manualDelivery === true),
     envelopeId,
     reminderIntervalDays:
       envelope.status === "sent" && envelope.delivery !== "embedded"
@@ -3003,6 +3008,13 @@ export async function sendDraftEnvelope(
 
   const delivery = input.delivery ?? "email";
 
+  if (input.manualDelivery && (part11 || signatureLevel !== "simple" || delivery === "embedded")) {
+    throw new EnvelopeMutationError("Manual Gmail delivery supports ordinary business agreements with simple signatures only.", 400);
+  }
+  if (input.manualDelivery && [...(await listSignerCheckSettings(envelopeId, database)).values()].some((check) => check.requireEmailCode)) {
+    throw new EnvelopeMutationError("Email verification codes require automatic email delivery. Use a separately communicated access code instead.", 400);
+  }
+
   if (delivery === "embedded") {
     if (part11) {
       throw new EnvelopeMutationError(
@@ -3105,7 +3117,8 @@ export async function sendDraftEnvelope(
     );
   }
 
-  const emailService = createEmailServiceForSending();
+  const emailService = input.manualDelivery ? null : createEmailServiceForSending();
+  const manualBranding = input.manualDelivery ? await getBranding() : null;
   const storageService = createStorageService();
   const sourcePdfHead = await storageService.headObject(envelope.sourcePdfKey);
 
@@ -3119,7 +3132,7 @@ export async function sendDraftEnvelope(
   const sentAt = Math.floor(Date.now() / 1000);
   const expiresAt = deadlineFromDays(sentAt, input.expiresInDays);
   const reminderIntervalDays =
-    delivery === "embedded" ? null : (input.reminderIntervalDays ?? null);
+    delivery === "embedded" || input.manualDelivery ? null : (input.reminderIntervalDays ?? null);
   const issuedLinks = new Map<string, IssuedSigningLink>();
 
   for (const signer of firstSigners) {
@@ -3190,6 +3203,10 @@ export async function sendDraftEnvelope(
             400,
           );
         }
+      }
+
+      if (input.manualDelivery && [...(await listSignerCheckSettings(envelopeId, tx)).values()].some((check) => check.requireEmailCode)) {
+        throw new EnvelopeMutationError("Email verification codes require automatic email delivery.", 400);
       }
 
       await tx.query(
@@ -3307,6 +3324,7 @@ export async function sendDraftEnvelope(
           ipAddress: input.ipAddress ?? null,
           metadata: {
             ...(input.apiKeyId ? { apiKeyId: input.apiKeyId } : {}),
+            ...(input.manualDelivery ? { manualDelivery: true } : {}),
             ...(delivery === "embedded" ? { delivery } : {}),
             // The send route refuses a send without this confirmation.
             expiresAt,
@@ -3363,6 +3381,24 @@ export async function sendDraftEnvelope(
       ),
       redirectPath: `/envelopes/${envelopeId}`,
       sentAt,
+    });
+  }
+
+  if (!emailService) {
+    const branding = manualBranding!;
+    const manualDrafts = firstSigners.map((signer) => {
+      const message = buildSigningInvitationEmail({
+        branding, envelopeTitle: envelope.title, expiresAt, role: signer.role,
+        part11: false, senderName: input.senderName,
+        sharedAddress: sharingEmail.has(signer.id), signerEmail: signer.email,
+        signerName: signer.name, signingUrl: issuedLinks.get(signer.id)!.url,
+      });
+      return { to: message.to, subject: message.subject, body: message.textBody };
+    });
+    await releaseSentWebhook(envelopeId, database).catch(() => undefined);
+    return sendEnvelopeResponseSchema.parse({
+      envelopeId, expiresAt, notifiedSignerName: describeNotifiedSigners(firstSigners.map((signer) => signer.name)),
+      redirectPath: `/envelopes/${envelopeId}`, sentAt, manualDrafts,
     });
   }
 
@@ -4199,7 +4235,7 @@ async function voidSentEnvelopeOnce(
   );
   const voidedAt = Math.floor(Date.now() / 1000);
   const emailService =
-    invitedSigners.length > 0
+    invitedSigners.length > 0 && !(await isManualDeliveryEnvelope(envelopeId, database))
       ? (givenEmailService ?? createEmailServiceForSending())
       : null;
   const storageService = givenStorageService ?? createStorageService();
@@ -5098,4 +5134,36 @@ export async function deleteDraftEnvelope(
     });
 
   return envelope;
+}
+
+/** Manual delivery is recorded with the original send event; no bearer link is stored in the audit trail. */
+export async function isManualDeliveryEnvelope(envelopeId: string, database: DbExecutor = getDb()): Promise<boolean> {
+  const row = await queryOne<{ found: boolean }>(database, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE envelope_id = $1 AND event = 'sent' AND metadata->>'manualDelivery' = 'true') AS found`, [envelopeId]);
+  return row?.found === true;
+}
+
+/** Reissue a link only to the verified envelope owner, for the current signing step. */
+export async function prepareManualSigningDrafts(userId: string, envelopeId: string, senderEmail: string, senderName: string, database: DbPool = getDb()) {
+  const branding = await getBranding();
+  const now = Math.floor(Date.now() / 1000);
+  return withTransaction(async (tx) => {
+    const envelope = await queryOne<{ title: string; status: string; expiresAt: number | null; part11: boolean }>(tx,
+      `SELECT title, status, expires_at AS "expiresAt", part11 FROM envelopes WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, [envelopeId, userId]);
+    if (!envelope) throw new EnvelopeMutationError("Envelope not found.", 404);
+    if (envelope.status !== "sent" || envelope.part11 || !(await isManualDeliveryEnvelope(envelopeId, tx))) throw new EnvelopeMutationError("This envelope is not awaiting manual delivery.", 409);
+    if (isEnvelopeExpired(envelope, now)) throw new EnvelopeMutationError("The signing deadline has passed. Extend it before creating a new link.", 409);
+    const signers = await queryMany<{ id: string; name: string; email: string; role: "signer" | "approver"; requireEmailCode: boolean }>(tx,
+      `SELECT id, name, email, role, require_email_code AS "requireEmailCode" FROM signers WHERE envelope_id = $1 AND status = 'notified' AND role IN ('signer','approver') ORDER BY sign_order FOR UPDATE`, [envelopeId]);
+    if (!signers.length) throw new EnvelopeMutationError("No signer is currently waiting.", 409);
+    if (signers.some((signer) => signer.requireEmailCode)) throw new EnvelopeMutationError("Email verification codes require automatic email delivery.", 400);
+    const drafts = [];
+    for (const signer of signers) {
+      const link = await issueSigningLink({ issuedAt: now, expiresInSeconds: signingLinkLifetimeSeconds(envelope.expiresAt, now) });
+      await tx.query(`UPDATE signers SET signing_token_hash = $1, signing_token_expires_at = $2, updated_at = $3 WHERE id = $4 AND envelope_id = $5 AND status = 'notified'`, [link.tokenHash, link.exp, now, signer.id, envelopeId]);
+      await recordAuditEvent({ envelopeId, actorType: "sender", actorEmail: senderEmail, event: "reminded_manual", createdAt: now, metadata: { manualDelivery: true, signerId: signer.id, signerEmail: signer.email, signerName: signer.name } }, tx);
+      const message = buildSigningInvitationEmail({ branding, envelopeTitle: envelope.title, expiresAt: envelope.expiresAt, senderName, signerEmail: signer.email, signerName: signer.name, role: signer.role, signingUrl: link.url });
+      drafts.push({ to: message.to, subject: message.subject, body: message.textBody });
+    }
+    return drafts;
+  }, database);
 }

@@ -79,6 +79,7 @@ export const sendEnvelopeResponseSchema = z.object({
   notifiedSignerName: z.string().trim().min(1).max(160),
   redirectPath: z.string().trim().min(1),
   sentAt: unixTimestampSchema,
+  manualDrafts: z.array(z.object({ to: z.string(), subject: z.string(), body: z.string() })).optional(),
   /** Whether the sender's own invitation was emailed, with signNowPath. */
   signNowEmailed: z.boolean().optional(),
   /** The sender's own signing page, when they can sign it now. */

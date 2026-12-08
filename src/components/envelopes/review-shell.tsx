@@ -21,11 +21,11 @@ import { formatReminderInterval } from "@/lib/services/reminders";
 import { describeSigningOrderCount } from "@/lib/signing-steps";
 import {
   DEFAULT_ENVELOPE_DEADLINE_DAYS,
-  DEFAULT_ENVELOPE_REMINDER_DAYS,
   ENVELOPE_DEADLINE_DAY_OPTIONS,
   ENVELOPE_REMINDER_DAY_OPTIONS,
 } from "@/lib/types/domain";
 import { getSignerPalette } from "./signer-palette";
+import { GmailDraftList, type GmailDraft } from "./gmail-drafts";
 
 const envelopeSteps = ["Upload", "Signers", "Place fields", "Review"];
 const redirectDelayMs = 1200;
@@ -99,12 +99,13 @@ export function ReviewShell({
     DEFAULT_ENVELOPE_DEADLINE_DAYS,
   );
   const [reminderDays, setReminderDays] = useState<number | null>(
-    DEFAULT_ENVELOPE_REMINDER_DAYS,
+    null,
   );
   const [signatureLevel, setSignatureLevel] =
     useState<SignatureLevel>("simple");
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [gmailDrafts, setGmailDrafts] = useState<GmailDraft[] | null>(null);
   const [sendPhase, setSendPhase] = useState<SendPhase>("idle");
   const [sendError, setSendError] = useState<string | null>(null);
   // Set when the sender is a signer who can sign straight away.
@@ -169,6 +170,7 @@ export function ReviewShell({
         error?: string;
         notifiedSignerName?: string;
         redirectPath?: string;
+        manualDrafts?: GmailDraft[];
         signNowEmailed?: boolean;
         signNowPath?: string;
       } | null;
@@ -184,6 +186,12 @@ export function ReviewShell({
       const redirectPath = payload?.redirectPath || `/envelopes/${envelopeId}`;
 
       setIsConfirmationOpen(false);
+      if (payload?.manualDrafts?.length) {
+        setGmailDrafts(payload.manualDrafts);
+        setNotice("Signing invitations prepared. Open each Gmail draft and click Send.");
+        setSendPhase("idle");
+        return;
+      }
       setNotice(buildSuccessMessage(notifiedSignerName));
       setSendPhase("idle");
 
@@ -275,7 +283,7 @@ export function ReviewShell({
   // those signers cannot sign at the same time.
   const providerLevelBlocked =
     signsAtTheSameTime && signatureLevel !== "simple";
-  const canSend = Boolean(record.canSend) && !providerLevelBlocked;
+  const canSend = Boolean(record.canSend) && !providerLevelBlocked && !gmailDrafts;
 
   return (
     <div className="space-y-5">
@@ -290,10 +298,12 @@ export function ReviewShell({
         <section className="notice notice-success" role="status">
           <p>{notice}</p>
           <p className="mt-0.5 font-medium text-(--secondary)">
-            Opening the envelope detail view...
+            {gmailDrafts ? "No emails have been sent automatically." : "Opening the envelope detail view..."}
           </p>
         </section>
       ) : null}
+
+      {gmailDrafts ? <section className="panel p-5 space-y-3"><GmailDraftList drafts={gmailDrafts} /><ShellButton href={`/envelopes/${envelopeId}`}>Continue to envelope</ShellButton></section> : null}
 
       <section
         className="panel p-5 sm:p-8"
@@ -415,9 +425,7 @@ export function ReviewShell({
             ) : null}
 
             <p className="notice notice-accent mt-4 font-medium">
-              {signsAtTheSameTime
-                ? "After you send, everyone numbered 1 receives an email with a link to sign. Signers with the same number sign at the same time, and the next number is invited once they have all signed."
-                : "After you send, Signer 1 will receive an email with a link to sign. Each signer is notified in order after the previous signer completes."}
+              Gmail draft mode: prepare secure signing links for the first signing step, open the drafts, and send each message yourself. Return to the envelope for the next signing step.
             </p>
 
             <div className="well mt-4 p-4">
@@ -447,7 +455,7 @@ export function ReviewShell({
                   </span>
                   <select
                     className="field-input"
-                    disabled={sendPhase === "sending" || Boolean(notice)}
+                    disabled
                     onChange={(event) =>
                       setReminderDays(
                         event.target.value === "off"
@@ -467,9 +475,7 @@ export function ReviewShell({
                 </label>
               </div>
               <p className="mt-3 text-sm leading-6 text-(--secondary)">
-                Signing links stop working at the deadline. Reminders go to the
-                signer whose turn it is until they sign. You can change both
-                later from the envelope.
+                Signing links stop working at the deadline. Automatic emails are off. Prepare reminders and later invitations from the envelope.
               </p>
             </div>
 
@@ -530,7 +536,7 @@ export function ReviewShell({
             ← Back
           </ShellButton>
           <ShellButton disabled={!canSend} onClick={openConfirmation}>
-            Send envelope
+            Prepare Gmail drafts
           </ShellButton>
         </div>
       </section>
@@ -712,18 +718,12 @@ function SendConfirmationDialog({
       <DialogContent className="max-w-md sm:p-8" showCloseButton={false}>
         <div className="space-y-4">
           <DialogHeader className="space-y-3">
-            <DialogTitle>Send this envelope?</DialogTitle>
+            <DialogTitle>Prepare this envelope for signature?</DialogTitle>
             <DialogDescription asChild>
               <div className="space-y-3 text-sm leading-6 text-(--secondary)">
                 <p>
-                  &quot;{title}&quot; will be sent to{" "}
-                  {describeSigningOrderPeople(signerCount, approverCount)}.{" "}
-                  {peopleCount === 1
-                    ? `${firstSignerName} will be notified immediately.`
-                    : firstStepSize > 1
-                      ? `${firstSignerName} will be notified immediately, ${approverCount > 0 ? "to act" : "to sign"} at the same time.`
-                      : `The first ${firstLabel} (${firstSignerName}) will be notified immediately.`}{" "}
-                  The request expires in {deadlineDays} days.
+                  &quot;{title}&quot; is for {describeSigningOrderPeople(signerCount, approverCount)}.{" "}
+                  {peopleCount === 1 || firstStepSize > 1 ? firstSignerName : `The first ${firstLabel} (${firstSignerName})`} will have a Gmail draft ready to send manually. The request expires in {deadlineDays} days.
                 </p>
                 {signatureType ? (
                   <p>
@@ -782,7 +782,7 @@ function SendConfirmationDialog({
               loading={isSending}
               onClick={onConfirm}
             >
-              {isSending ? "Sending..." : "Send now"}
+              {isSending ? "Preparing..." : "Prepare drafts"}
             </ShellButton>
           </div>
         </div>

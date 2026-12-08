@@ -90,6 +90,7 @@ export async function POST(
       session.user.id,
       id,
       {
+        manualDelivery: true,
         expiresInDays: options.data.expiresInDays,
         reminderIntervalDays: options.data.reminderIntervalDays,
         signatureLevel: options.data.signatureLevel,
