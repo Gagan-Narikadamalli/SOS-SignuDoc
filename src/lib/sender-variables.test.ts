@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { senderVariables, senderVariableProblem, setSenderVariableValue } from "./sender-variables.ts";
 test("repeated sender variables share values, normal fields remain untouched", () => {
  const signature = { prefillKey: undefined, prefillValue: undefined, type: "signature" };
- const fields = [{prefillKey:"Name"}, {prefillKey:"name"}, {prefillKey:"Salary"}, signature];
+ const fields: Array<{prefillKey?: string; prefillValue?: string; type?: string}> = [{prefillKey:"Name"}, {prefillKey:"name"}, {prefillKey:"Salary"}, signature];
  const named = setSenderVariableValue(fields,"NAME","Candidate A");
  assert.equal(named[0].prefillValue,"Candidate A"); assert.equal(named[1].prefillValue,"Candidate A");
  assert.equal(named[3],signature); assert.ok(senderVariableProblem(named));
