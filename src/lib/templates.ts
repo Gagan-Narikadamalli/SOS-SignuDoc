@@ -254,6 +254,8 @@ export function describeUnsendableTemplate(
     return UNUSABLE_TEMPLATE_MESSAGE;
   }
 
+  if (parsed.data.some(field => field.prefillKey)) return "This template has sender variables. Use template to fill them individually; CSV bulk sending does not yet support sender variables.";
+
   if (parsed.data.length === 0) {
     return "Add signers and place fields before sending this envelope.";
   }
@@ -512,6 +514,8 @@ export async function saveEnvelopeAsTemplate(
               groupId: field.groupId,
               height: field.height,
               label: field.label,
+              prefillKey: field.prefillKey,
+              // Do not store the previous candidate’s data in a reusable template.
               options: field.options,
               page: field.page,
               required: field.required,
@@ -728,7 +732,7 @@ export async function createDraftFromTemplate(
     envelopeId,
     // Everything is already in place, so the sender lands where they can
     // check it and send. The earlier steps are one click back.
-    redirectPath: `/envelopes/${envelopeId}/review`,
+    redirectPath: `/envelopes/${envelopeId}/${fields.data.some(field => field.prefillKey) ? "prepare" : "review"}`,
   };
 }
 

@@ -1,3 +1,4 @@
+import { senderVariables, senderVariableProblem } from "./sender-variables.ts";
 import { randomUUID } from "node:crypto";
 
 import { type Branding } from "./branding.ts";
@@ -300,6 +301,8 @@ type SignerRow = {
 };
 
 type FieldRow = {
+  prefillKey: string | null;
+  prefillValue: string | null;
   checked: boolean | null;
   createdAt: number;
   dateFormat: DateFormat | null;
@@ -413,6 +416,7 @@ export type ReviewSignerSummary = {
 
 export type ReviewEnvelopeData = {
   canSend: boolean;
+  senderVariables?: ReturnType<typeof senderVariables>;
   /**
    * The install's signing provider, when the sender may choose signatures
    * in the signers' own names. Null without one, or in Part 11 mode.
@@ -1101,9 +1105,11 @@ export async function copyEnvelopeToDraft(
               group_id,
               date_format,
               selection_rule,
-              selection_count
+              selection_count,
+              prefill_key,
+              prefill_value
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $17, $18
+              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $17, $18, $19, NULL
             )
           `,
           [
@@ -1127,6 +1133,7 @@ export async function copyEnvelopeToDraft(
             field.type === "date" ? (field.dateFormat ?? null) : null,
             field.selectionRule ?? null,
             field.selectionCount ?? null,
+            field.prefillKey ?? null,
           ],
         );
       }
@@ -1190,6 +1197,8 @@ function mapFieldRow(row: FieldRow): PersistedFieldRecord {
     imageKey: row.imageKey,
     inputMethod: row.inputMethod,
     label: row.label ?? undefined,
+    prefillKey: row.prefillKey ?? undefined,
+    prefillValue: row.prefillValue ?? undefined,
     options: row.options ?? undefined,
     page: row.page,
     required: row.required,
@@ -1487,6 +1496,8 @@ async function listFieldsForEnvelopeIds(
         height,
         required,
         label,
+        prefill_key AS "prefillKey",
+        prefill_value AS "prefillValue",
         input_method AS "inputMethod",
         value,
         image_key AS "imageKey",
@@ -1602,6 +1613,7 @@ function buildFieldsBySigner(
   fields: readonly FieldRecord[],
 ): Map<string, FieldRecord[]> {
   return fields.reduce<Map<string, FieldRecord[]>>((entries, field) => {
+    if (field.prefillKey) return entries;
     const existing = entries.get(field.signerId);
 
     if (existing) {
@@ -2712,6 +2724,8 @@ export async function getReviewEnvelopeDataForUser(
       ? PART11_SHARED_EMAIL_MESSAGE
       : describeSharedEmailSameStep(signersWithSteps(signers));
   const disabledReason =
+    senderVariableProblem(fields) ??
+    (part11Mode && fields.some(field => field.prefillKey) ? "Sender variables currently support simple electronic signatures only, outside Part 11 mode." : null) ??
     signingOrderProblem ??
     choiceProblem ??
     approverProblem ??
@@ -2719,10 +2733,11 @@ export async function getReviewEnvelopeDataForUser(
 
   return {
     canSend: !isEmpty && !disabledReason,
+    senderVariables: senderVariables(fields),
     // Approvers approve on SignuDoc's own page, so a signing provider is
     // not offered alongside them (see sendDraftEnvelope).
     signingProvider:
-      provider && !part11Mode && !hasApprovers ? { name: provider.name } : null,
+      provider && !part11Mode && !hasApprovers && !fields.some(field => field.prefillKey) ? { name: provider.name } : null,
     copyRecipients,
     disabledReason,
     envelopeId,
@@ -2931,6 +2946,14 @@ export async function sendDraftEnvelope(
   // provider. Part 11 envelopes are signed with the signers' accounts, and
   // the two are not combined.
   const signatureLevel = input.signatureLevel ?? "simple";
+  const prefillFields = fields.filter(field => field.prefillKey);
+  const prefillProblem = senderVariableProblem(prefillFields);
+  if (prefillProblem) throw new EnvelopeMutationError(prefillProblem, 400);
+  if (prefillFields.length) {
+    if (part11 || signatureLevel !== "simple") throw new EnvelopeMutationError("Sender variables currently support simple electronic signatures only, outside Part 11 mode.", 400);
+    const tooLong = await findTypedValueTooLongForField(prefillFields.map(field => ({field, value: field.prefillValue!.trim()})), await listEnvelopePagesForEnvelopeId(envelopeId, database));
+    if (tooLong) throw new EnvelopeMutationError(`A sender variable on page ${String(tooLong.page)} is too small for its value. Resize the field or shorten the text.`, 400);
+  }
   const hasApprovers = signers.some((signer) => signer.role === "approver");
 
   // Approvers are SignuDoc's own. In Part 11 mode an approval would be an
@@ -3188,6 +3211,9 @@ export async function sendDraftEnvelope(
         );
       }
 
+      // Lock sender-entered text only after confirming the saved draft snapshot.
+      await tx.query(`UPDATE fields SET value = btrim(prefill_value), input_method = 'auto', submitted_at = $1, updated_at = $1 WHERE envelope_id = $2 AND prefill_key IS NOT NULL`, [sentAt, envelopeId]);
+
       // Access codes and emailed codes are not part of that snapshot, and
       // an embedded signer has no way to enter one. Checked again here,
       // under the same lock that a save of the signers takes.
@@ -3326,6 +3352,7 @@ export async function sendDraftEnvelope(
           metadata: {
             ...(input.apiKeyId ? { apiKeyId: input.apiKeyId } : {}),
             ...(input.manualDelivery ? { manualDelivery: true } : {}),
+            ...(prefillFields.length ? { senderPrefillCount: prefillFields.length, senderVariableNames: senderVariables(prefillFields).map(variable => variable.name) } : {}),
             ...(delivery === "embedded" ? { delivery } : {}),
             // The send route refuses a send without this confirmation.
             expiresAt,
@@ -4663,9 +4690,11 @@ export async function replaceDraftEnvelopeFields(
             group_id,
             date_format,
             selection_rule,
-            selection_count
+            selection_count,
+            prefill_key,
+            prefill_value
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $17, $18
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $17, $18, $19, $20
           )
         `,
         [
@@ -4689,6 +4718,8 @@ export async function replaceDraftEnvelopeFields(
           field.type === "date" ? (field.dateFormat ?? null) : null,
           field.selectionRule ?? null,
           field.selectionCount ?? null,
+          field.prefillKey ?? null,
+          field.prefillKey ? (field.prefillValue ?? "") : null,
         ],
       );
     }

@@ -212,6 +212,8 @@ type SigningSignerRow = {
 };
 
 type SigningFieldRow = {
+  prefillKey: string | null;
+  prefillValue: string | null;
   checked: boolean | null;
   createdAt: number;
   dateFormat: DateFormat | null;
@@ -579,6 +581,8 @@ function mapFieldRow(row: SigningFieldRow) {
     imageKey: row.imageKey,
     inputMethod: row.inputMethod,
     label: row.label ?? undefined,
+    prefillKey: row.prefillKey ?? undefined,
+    prefillValue: row.prefillValue ?? undefined,
     options: row.options ?? undefined,
     page: row.page,
     required: row.required,
@@ -746,6 +750,8 @@ async function listFieldRows(
         height,
         required,
         label,
+        prefill_key AS "prefillKey",
+        prefill_value AS "prefillValue",
         input_method AS "inputMethod",
         value,
         image_key AS "imageKey",
@@ -1864,7 +1870,7 @@ export async function checkSigningFieldFit(
   const field = context.fields.find(
     (entry) =>
       entry.id === parsed.fieldId &&
-      entry.signerId === context.signer.id &&
+      entry.signerId === context.signer.id && !entry.prefillKey &&
       (entry.type === "text" ||
         entry.type === "number" ||
         entry.type === "dropdown"),
@@ -2186,7 +2192,7 @@ export async function getSigningPayloadForToken(
   );
 
   const currentSignerFields = context.fields
-    .filter((field) => field.signerId === context.signer.id)
+    .filter((field) => !field.prefillKey && field.signerId === context.signer.id)
     .map((field) => ({
       dateFormat: field.dateFormat,
       groupId: field.groupId,
@@ -2209,6 +2215,7 @@ export async function getSigningPayloadForToken(
   const visibleFields = await Promise.all(
     context.fields
       .filter((field) => {
+        if (field.prefillKey) return typeof field.submittedAt === "number";
         const fieldSigner = signersById.get(field.signerId);
 
         // What the signers of earlier steps entered. Someone signing at the
@@ -2232,7 +2239,7 @@ export async function getSigningPayloadForToken(
         page: field.page,
         required: field.required,
         signerId: field.signerId,
-        signerName: signerNamesById.get(field.signerId) ?? "Signed field",
+        signerName: field.prefillKey ? "Sender" : (signerNamesById.get(field.signerId) ?? "Signed field"),
         submittedAt: field.submittedAt!,
         type: field.type,
         value: field.value ?? null,
@@ -2534,7 +2541,7 @@ function buildSignerSubmission(
     (
       field,
     ): field is ReturnType<typeof fieldRecordSchema.parse> & { id: string } =>
-      field.signerId === currentSignerId && typeof field.id === "string",
+      !field.prefillKey && field.signerId === currentSignerId && typeof field.id === "string",
   );
 
   // An approver has no fields: saving fields and sending both refuse one

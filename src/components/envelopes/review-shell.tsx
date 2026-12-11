@@ -522,6 +522,7 @@ export function ReviewShell({
           </article>
         </div>
 
+        {record.senderVariables?.length ? <section className="panel p-4 space-y-2"><p className="section-eyebrow">Sender variables</p>{record.senderVariables.map(variable=><div key={variable.key} className="flex items-start justify-between gap-3 border-b py-2"><span className="font-semibold">{variable.name}</span><span className="whitespace-pre-wrap break-all text-right">{variable.value || "Not filled"}</span></div>)}<ShellButton href={`/envelopes/${envelopeId}/prepare`}>Edit sender variables</ShellButton></section> : null}
         {disabledReason ? (
           <div className="notice notice-danger mt-5" role="alert">
             <p>{disabledReason}</p>

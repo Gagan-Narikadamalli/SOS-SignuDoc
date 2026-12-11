@@ -1,5 +1,7 @@
 "use client";
 
+import { senderVariables, senderVariableKey, setSenderVariableValue } from "@/lib/sender-variables";
+
 import {
   CalendarIcon,
   CaseSensitiveIcon,
@@ -93,7 +95,7 @@ type PrepareFieldType = FieldPlacement["type"];
  * What the sender can place: one of the field types, or a Yes/No question,
  * which places a ready-made group of two radio buttons.
  */
-type FieldToolId = PrepareFieldType | "yes-no";
+type FieldToolId = PrepareFieldType | "yes-no" | "sender-prefill";
 
 type PrepareLiveShellProps = {
   envelopeId: string;
@@ -106,6 +108,8 @@ type PrepareField = FieldPlacement & {
 };
 
 type LiveFieldSource = Array<{
+  prefillKey?: string;
+  prefillValue?: string;
   dateFormat?: DateFormat;
   groupId?: string;
   height: number;
@@ -169,6 +173,9 @@ type FieldEditorProps = {
   onDelete: () => void;
   onSetDateFormat: (dateFormat: DateFormat) => void;
   onSetLabel: (label: string | undefined) => void;
+  onSetPrefillKey: (name: string) => void;
+  onConvertPrefill: (enabled: boolean) => void;
+  variableNames: readonly string[];
   onSetOptions: (options: string[]) => void;
   onSetRequired: (required: boolean) => void;
   onSetSelection: (rule: SelectionRule, count: number) => void;
@@ -182,6 +189,7 @@ type PersistFieldsResult = {
   redirectPath: string | null;
 };
 const fieldTools: readonly FieldTool[] = [
+  {defaultHeight: 0.045, defaultWidth: 0.24, id: "sender-prefill", label: "Sender prefill", minHeight: 0.0045, minWidth: 0.006, placeholderLabel: "Sender prefill", type: "text"},
   {
     defaultHeight: 0.07,
     defaultWidth: 0.24,
@@ -349,6 +357,8 @@ function buildLiveFields(
     height: field.height,
     id: field.id ?? `field-${index + 1}`,
     label: field.label,
+    prefillKey: field.prefillKey,
+    prefillValue: field.prefillValue,
     options: field.options ? [...field.options] : undefined,
     page: field.page,
     required: field.required,
@@ -367,7 +377,7 @@ function buildLiveFields(
  * radio buttons, so "Radio button" comes first in the list.
  */
 function getFieldTool(type: PrepareFieldType) {
-  return fieldTools.find((tool) => tool.type === type) ?? fieldTools[0];
+  return fieldTools.find((tool) => tool.type === type && tool.id !== "sender-prefill") ?? fieldTools[1];
 }
 
 function getToolById(id: FieldToolId) {
@@ -410,6 +420,8 @@ function buildFieldRequest(fields: readonly PrepareField[]) {
       height: roundNormalized(field.height),
       id: field.id,
       label: field.label,
+      prefillKey: field.prefillKey,
+      prefillValue: field.prefillKey ? field.prefillValue : undefined,
       options: field.type === "dropdown" ? (field.options ?? []) : undefined,
       page: field.page,
       required: field.required,
@@ -634,6 +646,14 @@ function PrepareLiveShellContent({
           setDateFormat(selectedField.id, dateFormat, setFields),
         onSetLabel: (label: string | undefined) =>
           updateField(selectedField.id, { label }, setFields),
+        variableNames: senderVariables(fields).map(variable => variable.name),
+        onSetPrefillKey: (name: string) => setFields(current => {
+          const key = name.trim();
+          if (!key) return current;
+          const existing = current.find(field => field.id !== selectedField.id && field.prefillKey && senderVariableKey(field.prefillKey) === senderVariableKey(key));
+          return current.map(field => field.id === selectedField.id ? {...field, prefillKey: existing?.prefillKey ?? key, prefillValue: existing ? (existing.prefillValue ?? "") : (field.prefillValue ?? "")} : field);
+        }),
+        onConvertPrefill: (enabled: boolean) => setFields(current => current.map(field => field.id === selectedField.id ? {...field, required: false, prefillKey: enabled ? `Field ${field.id.slice(0,8)}` : undefined, prefillValue: enabled ? "" : undefined} : field)),
         onSetOptions: (options: string[]) =>
           updateField(selectedField.id, { options }, setFields),
         onSetRequired: (required: boolean) =>
@@ -1327,7 +1347,7 @@ function PrepareLiveShellContent({
                           isSelected={selectedField?.id === field.id}
                           key={field.id}
                           label={
-                            field.type === "radio" && field.label
+                            field.prefillKey ? (field.prefillValue?.trim() || `Sender: ${field.prefillKey}`) : field.type === "radio" && field.label
                               ? `Radio button: ${field.label}`
                               : field.type === "date" && field.dateFormat
                                 ? dateFormatLabels[field.dateFormat]
@@ -1351,7 +1371,7 @@ function PrepareLiveShellContent({
                             setSelectedSignerId(field.signerId);
                             setSelectedFieldId(field.id);
                           }}
-                          signer={signer}
+                          signer={field.prefillKey ? {name: "Sender", color: "#166534", tint: "#dcfce7"} : signer}
                         />
                       );
                     })}
@@ -1393,6 +1413,7 @@ function PrepareLiveShellContent({
           ) : null}
 
           <div className="grid gap-4 lg:hidden">
+            <SenderVariablesPanel fields={fields} onValue={(key,value)=>setFields(current=>setSenderVariableValue(current,key,value))}/>
             <SelectedSignerPanel
               armedTool={armedTool}
               selectedSigner={selectedSigner}
@@ -1422,6 +1443,7 @@ function PrepareLiveShellContent({
               </div>
             </section>
 
+            <SenderVariablesPanel fields={fields} onValue={(key,value)=>setFields(current=>setSenderVariableValue(current,key,value))}/>
             <SelectedSignerPanel
               armedTool={armedTool}
               selectedSigner={selectedSigner}
@@ -1459,6 +1481,7 @@ const fieldToolIcons: Record<FieldToolId, LucideIcon> = {
   radio: CircleDotIcon,
   signature: SignatureIcon,
   text: TypeIcon,
+  "sender-prefill": TypeIcon,
   "yes-no": MessageCircleQuestionMarkIcon,
 };
 
@@ -1815,6 +1838,12 @@ function SaveStatusIndicator({
   );
 }
 
+function SenderVariablesPanel({fields,onValue}:{fields: readonly PrepareField[]; onValue:(key:string,value:string)=>void}) {
+  const variables=senderVariables(fields);
+  if(!variables.length)return null;
+  return <section className="panel space-y-3 rounded-[1.25rem] p-4"><p className="section-eyebrow">Sender variables</p><p className="text-xs text-(--secondary)">Enter each value once. All matching green boxes update together.</p>{variables.map(variable=><label className="block space-y-1" key={variable.key}><span className="text-sm font-bold">{variable.name}</span><span className="ml-2 text-xs text-(--secondary)">{variable.count} place{variable.count===1?"":"s"}</span><textarea rows={2} maxLength={5000} className="field-input resize-y" value={variable.value} onChange={event=>onValue(variable.key,event.target.value)} placeholder="Enter value before sending"/></label>)}</section>;
+}
+
 function FieldEditor({
   field,
   groupSize,
@@ -1823,6 +1852,9 @@ function FieldEditor({
   onDelete,
   onSetDateFormat,
   onSetLabel,
+  onSetPrefillKey,
+  onConvertPrefill,
+  variableNames,
   onSetOptions,
   onSetRequired,
   onSetSelection,
@@ -1832,7 +1864,8 @@ function FieldEditor({
   const tool = getFieldTool(field.type);
   const isCheckboxGroup = isGroupedCheckbox(field);
   // A checkbox group's rule says whether an answer is needed.
-  const isOptionalField = canBeOptional(field.type) && !isCheckboxGroup;
+  const isOptionalField = canBeOptional(field.type) && !isCheckboxGroup && !field.prefillKey;
+  const [variableDraft,setVariableDraft] = useState<string|null>(null);
   // What is being typed, kept as typed. The field itself holds the tidied
   // value, and saving hands that back; without a copy of its own the box
   // would lose a trailing space or an empty line in mid-thought. The editor
@@ -1877,12 +1910,13 @@ function FieldEditor({
       <div className="px-1">
         <p className="section-eyebrow">Field settings</p>
         <p className="mt-1 text-base font-extrabold text-(--fg)">
-          {tool.label}
+          {field.prefillKey ? "Sender prefill" : tool.label}
         </p>
       </div>
 
       <div className="mt-4 space-y-4">
-        <div>
+        {field.type === "text" ? <div className="rounded-xl border border-emerald-200 p-3"><p className="text-sm font-bold">Who fills this field?</p><div className="segmented mt-2 flex"><button type="button" className="segmented-item flex-1" aria-pressed={!field.prefillKey} onClick={()=>{setVariableDraft(null);if(field.prefillKey)onConvertPrefill(false)}}>Signer</button><button type="button" className="segmented-item flex-1" aria-pressed={Boolean(field.prefillKey)} onClick={()=>{if(!field.prefillKey){setVariableDraft(null);onConvertPrefill(true)}}}>Sender</button></div>{field.prefillKey ? <div className="mt-3"><label className="text-sm font-semibold" htmlFor={`${editorId}-variable`}>Variable name</label><input id={`${editorId}-variable`} list={`${editorId}-variables`} className="field-input mt-2" maxLength={100} value={variableDraft ?? field.prefillKey} onChange={event=>setVariableDraft(event.target.value)} onBlur={()=>{if(variableDraft?.trim())onSetPrefillKey(variableDraft);setVariableDraft(null)}} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();event.currentTarget.blur()}}}/><datalist id={`${editorId}-variables`}>{variableNames.map(name=><option key={name} value={name}/>)}</datalist><p className="mt-2 text-xs text-(--secondary)">Use the same variable name in every box that should share a value. Recipients cannot edit sender text.</p></div>:null}</div>:null}
+        {!field.prefillKey ? <div>
           <p className="px-1 text-[0.8125rem] font-semibold text-(--secondary)">
             Assigned to
           </p>
@@ -1912,7 +1946,7 @@ function FieldEditor({
               );
             })}
           </div>
-        </div>
+        </div> : null}
 
         {field.type === "dropdown" ? (
           <div>
@@ -2193,6 +2227,8 @@ function placeField(
         ? window.crypto.randomUUID()
         : `field-${fieldCounterRef.current}`,
     label: tool.type === "radio" ? "Option 1" : undefined,
+    prefillKey: tool.id === "sender-prefill" ? `Field ${fieldCounterRef.current}` : undefined,
+    prefillValue: tool.id === "sender-prefill" ? "" : undefined,
     options: tool.type === "dropdown" ? [] : undefined,
     page: activePage,
     // Text, number and checkbox fields start optional; a dropdown or a

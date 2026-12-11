@@ -63,6 +63,8 @@ export const fieldPlacementSchema = z
     height: normalizedSizeSchema,
     required: z.boolean().default(true),
     label: optionalTrimmedString(120),
+    prefillKey: z.string().trim().min(1).max(100).optional(),
+    prefillValue: z.string().max(5000).optional(),
     // The choices of a dropdown. A draft may hold fewer than two while the
     // sender is still typing them; sending checks for that.
     options: z.array(fieldOptionSchema).max(MAX_FIELD_OPTIONS).optional(),
@@ -83,6 +85,9 @@ export const fieldPlacementSchema = z
     dateFormat: z.enum(dateFormats).optional(),
   })
   .superRefine((field, ctx) => {
+    if ((field.prefillKey !== undefined && (field.type !== "text" || field.required || !isWellFormedUnicode(field.prefillKey))) || (field.prefillValue !== undefined && (!field.prefillKey || !isWellFormedUnicode(field.prefillValue)))) {
+      ctx.addIssue({code: z.ZodIssueCode.custom, message: "Sender variables must be sender-only text fields with a valid variable name.", path: ["prefillKey"]});
+    }
     if (field.label !== undefined && !isWellFormedUnicode(field.label)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

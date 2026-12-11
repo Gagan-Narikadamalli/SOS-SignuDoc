@@ -317,7 +317,7 @@ export function UseTemplateShell({
         </div>
 
         <p className="text-sm leading-6 text-(--secondary)">
-          Nothing is sent yet. You will see the review step next, where you can
+          Nothing is sent yet. You can fill any sender variables before review, where you can
           still change the fields, add people who get a copy, or add an extra
           check before signing.
         </p>
