@@ -69,6 +69,7 @@ import {
   recordEmailSent,
 } from "./services/audit.ts";
 import {
+  automaticGmailConfigured,
   createEmailService,
   createLazyEmailService,
   fitsAsAttachments,
@@ -1297,7 +1298,9 @@ async function sendCompletionEmails(input: {
   sender: SenderRow;
   signers: Array<ReturnType<typeof signerRecordSchema.parse>>;
 }) {
-  if (await isManualGmailEnvelope(input.envelopeId, input.database ?? getDb())) return;
+  const manual = await isManualGmailEnvelope(input.envelopeId, input.database ?? getDb());
+  // Existing manually invited envelopes can still email their completed copy once Gmail is configured.
+  if (manual && !automaticGmailConfigured()) return;
   const fileNameStem =
     sanitizeFileNameSegment(input.envelopeTitle) ||
     `envelope-${input.envelopeId}`;
@@ -1384,9 +1387,20 @@ async function sendCompletionEmails(input: {
       };
     }),
   );
+  // The administrator explicitly configures a private archive mailbox in Vercel.
+  // Never expose that address in client settings or copy unrelated addresses.
+  const archiveEmail = automaticGmailConfigured() ? process.env.SOS_COMPLETION_EMAIL?.trim() : undefined;
+  const archiveAttachments = attach ? attachments : fitsAsAttachments([attachments[0]!], input.emailService.maxAttachmentBytes) ? [attachments[0]!] : [];
+  const senderIsArchive = Boolean(archiveEmail && archiveEmail.toLowerCase() === input.sender.email.toLowerCase());
+  const archiveMessage = (to: string) => ({
+    ...buildCompletionSenderEmail({branding, envelopeId: input.envelopeId, envelopeTitle: input.envelopeTitle, senderEmail: to, senderName}),
+    ...(archiveAttachments.length ? { attachments: archiveAttachments } : {}),
+  });
   const messages = [
+    // Send the archive copy first so a failure to email a signer does not prevent it.
+    ...(archiveEmail && !senderIsArchive ? [{message: archiveMessage(archiveEmail), signerId: null}] : []),
     {
-      message: buildCompletionSenderEmail({
+      message: senderIsArchive ? archiveMessage(input.sender.email) : buildCompletionSenderEmail({
         branding,
         envelopeId: input.envelopeId,
         envelopeTitle: input.envelopeTitle,

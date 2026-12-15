@@ -73,6 +73,9 @@ export function readSmtpMaxMessageBytes(env: EnvSource = process.env): number {
 
 export function readSmtpSettings(env: EnvSource = process.env): SmtpSettings {
   assertServiceConfig("email", SMTP_ENV_KEYS, env);
+  if (readEnv(env, "SMTP_HOST")?.toLowerCase() === "smtp.gmail.com") {
+    assertServiceConfig("email", ["SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM"], env);
+  }
 
   const port = Number.parseInt(readEnv(env, "SMTP_PORT") ?? "", 10);
   const secureValue = readEnv(env, "SMTP_SECURE")?.toLowerCase();
@@ -234,6 +237,7 @@ export function createSmtpEmailService({
     for (let attempt = 0; ; attempt += 1) {
       try {
         const info = await client.sendMail(mail);
+        if (!info.accepted?.length) throw new Error("The email server did not accept the recipient.");
 
         return {
           accepted: (info.accepted ?? []).map(String),

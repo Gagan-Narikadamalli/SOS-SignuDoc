@@ -4,6 +4,7 @@ import { ReviewShell } from "@/components/envelopes/review-shell";
 import { getAuthSession } from "@/lib/auth/server";
 import { getDb } from "@/lib/db/connection";
 import { getReviewEnvelopeDataForUser } from "@/lib/envelopes";
+import { automaticGmailConfigured } from "@/lib/services/email";
 
 type ReviewPageProps = {
   params: Promise<{
@@ -41,6 +42,7 @@ export default async function ReviewPage({ params }: ReviewPageProps) {
   return (
     <ReviewShell
       envelopeId={id}
+      automaticEmail={automaticGmailConfigured()}
       initialState={initialState}
       key={id}
       record={reviewRecord ?? undefined}

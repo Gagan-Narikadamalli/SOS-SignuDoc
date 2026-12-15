@@ -370,6 +370,11 @@ export function isEmailNotConnectedError(error: unknown): boolean {
  * a flow that would tell someone to check their inbox says that email is
  * not set up instead (issue #95).
  */
+/** True only when automatic Gmail sending has all of its server-side configuration. This does not test the credentials. */
+export function automaticGmailConfigured(env: EnvSource = process.env): boolean {
+  return resolveEmailDriver(env) === "smtp" && readEnv(env, "SMTP_HOST")?.toLowerCase() === "smtp.gmail.com" && Boolean(readEnv(env, "SMTP_USERNAME") && readEnv(env, "SMTP_PASSWORD") && readEnv(env, "EMAIL_FROM")) && canSendEmail(env);
+}
+
 export function canSendEmail(env: EnvSource = process.env): boolean {
   try {
     createEmailService({ env });

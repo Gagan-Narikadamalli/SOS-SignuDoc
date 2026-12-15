@@ -4,6 +4,7 @@ import { requireVerifiedSenderSession } from "@/lib/auth/route-session";
 import { getDb } from "@/lib/db/connection";
 import { EnvelopeMutationError, sendDraftEnvelope } from "@/lib/envelopes";
 import { sendEnvelopeOptionsSchema } from "@/lib/schemas/envelope";
+import { automaticGmailConfigured } from "@/lib/services/email";
 import { logRouteError } from "@/lib/security/logging";
 import {
   applyRateLimit,
@@ -26,6 +27,7 @@ type SendEnvelopeRequest = {
   reminderIntervalDays?: unknown;
   signatureLevel?: unknown;
   permittedUseConfirmed?: boolean;
+  deliveryMode?: unknown;
 };
 
 export async function POST(
@@ -85,12 +87,18 @@ export async function POST(
     );
   }
 
+  const automaticEmail = automaticGmailConfigured();
+  if (body.deliveryMode === "automatic" && !automaticEmail) {
+    return NextResponse.json({ error: "Automatic Gmail sending is not configured. Ask the administrator to complete the Gmail SMTP setup, then reload this page." }, { status: 503 });
+  }
+  const manualDelivery = body.deliveryMode === "manual" || !automaticEmail;
+
   try {
     const result = await sendDraftEnvelope(
       session.user.id,
       id,
       {
-        manualDelivery: true,
+        manualDelivery,
         expiresInDays: options.data.expiresInDays,
         reminderIntervalDays: options.data.reminderIntervalDays,
         signatureLevel: options.data.signatureLevel,

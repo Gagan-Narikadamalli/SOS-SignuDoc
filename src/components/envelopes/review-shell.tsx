@@ -32,6 +32,7 @@ const redirectDelayMs = 1200;
 const defaultSendErrorMessage = "Failed to send. Please try again.";
 
 type ReviewShellProps = {
+  automaticEmail?: boolean;
   envelopeId: string;
   initialState?: "error";
   record?: ReviewEnvelopeData;
@@ -91,6 +92,7 @@ function buildSuccessMessage(firstSignerName: string) {
 }
 
 export function ReviewShell({
+  automaticEmail = false,
   envelopeId,
   initialState,
   record,
@@ -98,9 +100,8 @@ export function ReviewShell({
   const [deadlineDays, setDeadlineDays] = useState<number>(
     DEFAULT_ENVELOPE_DEADLINE_DAYS,
   );
-  const [reminderDays, setReminderDays] = useState<number | null>(
-    null,
-  );
+  const [reminderDays, setReminderDays] = useState<number | null>(null);
+  const [manualEmail, setManualEmail] = useState(!automaticEmail);
   const [signatureLevel, setSignatureLevel] =
     useState<SignatureLevel>("simple");
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false);
@@ -158,7 +159,8 @@ export function ReviewShell({
         body: JSON.stringify({
           expiresInDays: deadlineDays,
           permittedUseConfirmed: true,
-          reminderIntervalDays: reminderDays,
+          deliveryMode: manualEmail ? "manual" : "automatic",
+          reminderIntervalDays: manualEmail ? null : reminderDays,
           ...(record?.signingProvider ? { signatureLevel } : {}),
         }),
         headers: {
@@ -425,9 +427,10 @@ export function ReviewShell({
             ) : null}
 
             <p className="notice notice-accent mt-4 font-medium">
-              Gmail draft mode: prepare secure signing links for the first signing step, open the drafts, and send each message yourself. Return to the envelope for the next signing step.
+              {manualEmail ? "Gmail draft mode: prepare secure signing links and send each message yourself. Automatic sending requires Gmail SMTP setup." : "Automatic Gmail delivery: invitations are sent when you confirm. Later signers are invited in order, and completed documents are emailed automatically."}
             </p>
 
+            {automaticEmail ? <label className="flex items-center gap-2 mt-3 text-sm"><input type="checkbox" checked={manualEmail} disabled={sendPhase === "sending" || Boolean(notice)} onChange={event=>setManualEmail(event.target.checked)} /> Use manual Gmail drafts instead</label> : null}
             <div className="well mt-4 p-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="grid gap-1.5">
@@ -455,7 +458,7 @@ export function ReviewShell({
                   </span>
                   <select
                     className="field-input"
-                    disabled
+                    disabled={manualEmail || sendPhase === "sending" || Boolean(notice)}
                     onChange={(event) =>
                       setReminderDays(
                         event.target.value === "off"
@@ -463,7 +466,7 @@ export function ReviewShell({
                           : Number(event.target.value),
                       )
                     }
-                    value={reminderDays ?? "off"}
+                    value={(manualEmail ? null : reminderDays) ?? "off"}
                   >
                     <option value="off">{formatReminderInterval(null)}</option>
                     {ENVELOPE_REMINDER_DAY_OPTIONS.map((days) => (
@@ -475,7 +478,7 @@ export function ReviewShell({
                 </label>
               </div>
               <p className="mt-3 text-sm leading-6 text-(--secondary)">
-                Signing links stop working at the deadline. Automatic emails are off. Prepare reminders and later invitations from the envelope.
+                {manualEmail ? "Signing links expire at the deadline. Prepare reminders and later invitations manually from the envelope." : "Signing links expire at the deadline. If enabled, reminders are sent to the current signers until they sign."}
               </p>
             </div>
 
@@ -537,13 +540,14 @@ export function ReviewShell({
             ← Back
           </ShellButton>
           <ShellButton disabled={!canSend} onClick={openConfirmation}>
-            Prepare Gmail drafts
+            {manualEmail ? "Prepare Gmail drafts" : "Send for signature"}
           </ShellButton>
         </div>
       </section>
 
       {isConfirmationOpen ? (
         <SendConfirmationDialog
+          manualEmail={manualEmail}
           deadlineDays={deadlineDays}
           errorMessage={sendPhase === "error" ? sendError : null}
           firstSignerName={
@@ -661,6 +665,7 @@ function SignNowDialog({ emailed, onLater, onSignNow }: SignNowDialogProps) {
 }
 
 type SendConfirmationDialogProps = {
+  manualEmail: boolean;
   /** Approvers in the signing order, who approve or reject. */
   approverCount: number;
   deadlineDays: number;
@@ -691,6 +696,7 @@ function describeSigningOrderPeople(
 }
 
 function SendConfirmationDialog({
+  manualEmail,
   approverCount,
   deadlineDays,
   errorMessage,
@@ -724,7 +730,7 @@ function SendConfirmationDialog({
               <div className="space-y-3 text-sm leading-6 text-(--secondary)">
                 <p>
                   &quot;{title}&quot; is for {describeSigningOrderPeople(signerCount, approverCount)}.{" "}
-                  {peopleCount === 1 || firstStepSize > 1 ? firstSignerName : `The first ${firstLabel} (${firstSignerName})`} will have a Gmail draft ready to send manually. The request expires in {deadlineDays} days.
+                  {peopleCount === 1 || firstStepSize > 1 ? firstSignerName : `The first ${firstLabel} (${firstSignerName})`} {manualEmail ? "will have a Gmail draft ready to send manually." : "will receive an automatic signing invitation from the configured Gmail account."} The request expires in {deadlineDays} days.
                 </p>
                 {signatureType ? (
                   <p>
@@ -783,7 +789,7 @@ function SendConfirmationDialog({
               loading={isSending}
               onClick={onConfirm}
             >
-              {isSending ? "Preparing..." : "Prepare drafts"}
+              {manualEmail ? (isSending ? "Preparing..." : "Prepare drafts") : (isSending ? "Sending..." : "Send now")}
             </ShellButton>
           </div>
         </div>
