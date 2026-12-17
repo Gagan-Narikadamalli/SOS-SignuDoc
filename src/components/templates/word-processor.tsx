@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import Editor, {
   type IRangeStyle,
+  type IRange,
   type IEditorOption,
   type IEditorResult,
   EditorMode,
@@ -180,6 +181,26 @@ export default function WordProcessor({
   const [numbered, setNumbered] = useState(false);
   const [zone, setZone] = useState(EditorZone.MAIN);
   const dirty = useRef(false);
+  const lastRange = useRef<IRange | undefined>(undefined);
+  // Layout changes can clear the canvas selection while a ribbon control
+  // has focus. Restore the insertion point before inserting or formatting.
+  function rememberPosition() {
+    const range = editor?.command.getRange();
+    if (range && range.startIndex >= 0) lastRange.current = range;
+  }
+  function restorePosition() {
+    const command = editor?.command;
+    if (!command || command.getRange().startIndex >= 0) return;
+    const range = lastRange.current;
+    if (
+      range &&
+      !range.tableId &&
+      range.zone === EditorZone.MAIN &&
+      zone === EditorZone.MAIN
+    ) {
+      command.executeFocus({ range });
+    } else if (zone === EditorZone.MAIN) command.executeFocus();
+  }
   useEffect(() => {
     if (!container.current) return;
     const saved = initial ? (JSON.parse(initial) as IEditorResult) : undefined;
@@ -308,6 +329,7 @@ export default function WordProcessor({
         .getContext("2d")!
         .drawImage(image, 0, 0, canvas.width, canvas.height);
       const width = Math.min(380, canvas.width);
+      restorePosition();
       editor.command.executeImage({
         value: canvas.toDataURL(
           file.type === "image/png" ? "image/png" : "image/jpeg",
@@ -334,7 +356,10 @@ export default function WordProcessor({
         title={label}
         aria-pressed={active}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={action}
+        onClick={() => {
+          restorePosition();
+          action();
+        }}
       >
         {icon ?? label}
       </button>
@@ -381,7 +406,11 @@ export default function WordProcessor({
           Use document
         </button>
       </header>
-      <div editor-component="menu" className={styles.ribbon}>
+      <div
+        editor-component="menu"
+        className={styles.ribbon}
+        onPointerDownCapture={rememberPosition}
+      >
         <nav>
           {tabs.map((t) => (
             <button
