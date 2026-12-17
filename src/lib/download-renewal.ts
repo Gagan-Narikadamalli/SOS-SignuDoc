@@ -32,7 +32,7 @@ export async function sendFreshDownloadLinks(
         `Here are new download links for "${envelope.title}" in ${branding.productName}. They work for ${String(TTL_DAYS)} days.`,
         "",
         ...(signedUrl ? [`Signed PDF: ${signedUrl}`] : []),
-        `Certificate: ${evidenceUrl}`,
+        ...(evidenceUrl ? ["Certificate: " + evidenceUrl] : []),
         "",
         "Download and keep the files: they are your copy of the record.",
       ].join("\n");
@@ -43,7 +43,9 @@ export async function sendFreshDownloadLinks(
         signedUrl
           ? `<a href="${escapeHtml(signedUrl)}">Download signed PDF</a><br />`
           : "",
-        `<a href="${escapeHtml(evidenceUrl)}">Download certificate</a></p>`,
+        evidenceUrl
+          ? `<a href="${escapeHtml(evidenceUrl)}">Download certificate</a></p>`
+          : "</p>",
         "<p>Download and keep the files: they are your copy of the record.</p>",
       ].join("");
       const body = withUserEmailLegalFooter({ htmlBody, textBody }, branding);

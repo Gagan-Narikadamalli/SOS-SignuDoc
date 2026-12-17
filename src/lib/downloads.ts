@@ -305,12 +305,16 @@ async function getSignerForEnvelope(
   signerId: string,
   envelopeId: string,
   database: DbExecutor,
-): Promise<SignerRecord | null> {
-  const row = await queryOne<SignerRow>(
+): Promise<(SignerRecord & { canReceiveCertificate: boolean }) | null> {
+  const row = await queryOne<SignerRow & { canReceiveCertificate: boolean }>(
     database,
     `
       SELECT
         id,
+        role IN ('cc','approver') AND NOT EXISTS (
+          SELECT 1 FROM signers other WHERE other.envelope_id = signers.envelope_id
+          AND other.role='signer' AND lower(trim(other.email))=lower(trim(signers.email))
+        ) AS "canReceiveCertificate",
         envelope_id AS "envelopeId",
         name,
         email,
@@ -334,7 +338,9 @@ async function getSignerForEnvelope(
     [signerId, envelopeId],
   );
 
-  return row ? mapSignerRow(row) : null;
+  return row
+    ? { ...mapSignerRow(row), canReceiveCertificate: row.canReceiveCertificate }
+    : null;
 }
 
 async function listSignersForEnvelope(
@@ -886,16 +892,18 @@ type StoredDownloadToken = {
 async function replaceRecipientDownloadLinks(
   {
     envelope,
+    includeEvidence,
     presentedTokenHash,
     signerId,
   }: {
     envelope: EnvelopeRecord;
+    includeEvidence: boolean;
     presentedTokenHash: string;
     signerId: string;
   },
   tx: DbExecutor,
 ): Promise<{
-  evidenceLink: IssuedDownloadLink;
+  evidenceLink: IssuedDownloadLink | null;
   previousTokens: StoredDownloadToken[];
   signedLink: IssuedDownloadLink | null;
 }> {
@@ -938,15 +946,17 @@ async function replaceRecipientDownloadLinks(
           { database: tx },
         )
       : null;
-  const evidenceLink = await createRecipientDownloadLink(
-    {
-      envelopeId: envelope.id,
-      fileType: "evidence",
-      issuedAt,
-      signerId,
-    },
-    { database: tx },
-  );
+  const evidenceLink = !includeEvidence
+    ? null
+    : await createRecipientDownloadLink(
+        {
+          envelopeId: envelope.id,
+          fileType: "evidence",
+          issuedAt,
+          signerId,
+        },
+        { database: tx },
+      );
 
   return { evidenceLink, previousTokens, signedLink };
 }
@@ -965,7 +975,7 @@ export async function renewRecipientDownloadLinks(
     database?: DbExecutor;
     sendLinks: (input: {
       envelope: EnvelopeRecord;
-      evidenceUrl: string;
+      evidenceUrl: string | null;
       signedUrl: string | null;
       signer: SignerRecord;
     }) => Promise<void>;
@@ -1001,7 +1011,13 @@ export async function renewRecipientDownloadLinks(
   const signerId = signer.id;
   const replaceLinks = (tx: DbExecutor) =>
     replaceRecipientDownloadLinks(
-      { envelope, presentedTokenHash, signerId },
+      {
+        envelope,
+        presentedTokenHash,
+        signerId,
+        includeEvidence:
+          envelope.status !== "completed" || signer.canReceiveCertificate,
+      },
       tx,
     );
   // The new links are stored in a transaction of their own, which ends
@@ -1014,13 +1030,15 @@ export async function renewRecipientDownloadLinks(
   try {
     await sendLinks({
       envelope,
-      evidenceUrl: evidenceLink.url,
+      evidenceUrl: evidenceLink?.url ?? null,
       signedUrl: signedLink?.url ?? null,
       signer,
     });
   } catch (error) {
     const issuedHashes = new Map<string, string>([
-      ["evidence", evidenceLink.tokenHash],
+      ...(evidenceLink
+        ? [["evidence", evidenceLink.tokenHash] as [string, string]]
+        : []),
       ...(signedLink
         ? [["signed", signedLink.tokenHash] as [string, string]]
         : []),

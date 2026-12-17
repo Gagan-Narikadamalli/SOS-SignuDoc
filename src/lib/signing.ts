@@ -509,7 +509,7 @@ function buildCompletionSignerEmail(input: {
   branding: Branding;
   /** True for someone who gets a copy without having signed. */
   copyOnly?: boolean;
-  evidenceDownloadUrl: string;
+  evidenceDownloadUrl?: string;
   envelopeId: string;
   envelopeTitle: string;
   senderName: string;
@@ -518,6 +518,13 @@ function buildCompletionSignerEmail(input: {
   signedDownloadUrl: string;
 }) {
   const subject = `"${input.envelopeTitle}" is fully signed`;
+  const summary = input.evidenceDownloadUrl
+    ? input.attached
+      ? "The signed PDF and certificate are attached."
+      : "The signed PDF and certificate are ready for download."
+    : input.attached
+      ? "Your signed PDF is attached."
+      : "Your signed PDF is ready for download.";
   const textBody = [
     `Hi ${input.signerName},`,
     "",
@@ -525,13 +532,13 @@ function buildCompletionSignerEmail(input: {
     ...(input.copyOnly
       ? [`${input.senderName} asked for you to receive a copy.`]
       : []),
-    input.attached
-      ? "The completed document and its certificate are attached. Keep them: they are your copy of the agreement."
-      : "The completed document and its certificate are ready.",
+    summary,
     "",
     `Download links (available for ${RECIPIENT_DOWNLOAD_LINK_TTL_DAYS} days; an expired link offers to send a new one):`,
     `Signed PDF: ${input.signedDownloadUrl}`,
-    `Redacted certificate: ${input.evidenceDownloadUrl}`,
+    ...(input.evidenceDownloadUrl
+      ? ["Redacted certificate: " + input.evidenceDownloadUrl]
+      : []),
   ].join("\n");
   const htmlBody = [
     `<p>Hi ${escapeHtml(input.signerName)},</p>`,
@@ -539,11 +546,12 @@ function buildCompletionSignerEmail(input: {
     input.copyOnly
       ? `<p>${escapeHtml(input.senderName)} asked for you to receive a copy.</p>`
       : "",
-    input.attached
-      ? "<p>The completed document and its certificate are attached. Keep them: they are your copy of the agreement.</p>"
-      : "<p>The completed document and its certificate are ready.</p>",
+    "<p>" + summary + "</p>",
     `<p>Download links are available for ${RECIPIENT_DOWNLOAD_LINK_TTL_DAYS} days. An expired link offers to send a new one.</p>`,
-    `<p><a href="${escapeHtml(input.signedDownloadUrl)}">Download signed PDF</a><br /><a href="${escapeHtml(input.evidenceDownloadUrl)}">Download redacted certificate</a></p>`,
+    `<p><a href="${escapeHtml(input.signedDownloadUrl)}">Download signed PDF</a></p>`,
+    input.evidenceDownloadUrl
+      ? `<p><a href="${escapeHtml(input.evidenceDownloadUrl)}">Download redacted certificate</a></p>`
+      : "",
   ].join("");
   const legalFooter = withUserEmailLegalFooter(
     {
@@ -1298,6 +1306,7 @@ async function isManualGmailEnvelope(
 
 async function sendCompletionEmails(input: {
   attachments: {
+    certificate: Uint8Array;
     recipientCertificate: Uint8Array;
     signedPdf: Uint8Array;
   };
@@ -1330,10 +1339,13 @@ async function sendCompletionEmails(input: {
       filename: `${fileNameStem} - certificate.pdf`,
     },
   ];
-  const attach = fitsAsAttachments(
-    attachments,
-    input.emailService.maxAttachmentBytes,
+  // An address used to sign only receives the PDF, even if listed twice.
+  const address = (email: string) => email.trim().toLowerCase();
+  const signingAddresses = new Set(
+    input.signers.filter((s) => !isApprover(s)).map((s) => address(s.email)),
   );
+  const signs = (email: string) => signingAddresses.has(address(email));
+  const senderAddress = address(input.sender.email);
   const senderName = normalizeSenderName(input.sender);
   const issuedAt = Math.floor(Date.now() / 1000);
   const branding = await getBranding();
@@ -1347,104 +1359,119 @@ async function sendCompletionEmails(input: {
     })),
   ];
   const signerMessages = await Promise.all(
-    recipients.map(async (signer) => {
-      if (!signer.id) {
-        throw new SigningMutationError(
-          "Completed signer records must include an id.",
-          500,
+    recipients
+      .filter(
+        (person) =>
+          address(person.email) !== senderAddress || signs(person.email),
+      )
+      .filter(
+        (person) =>
+          !signs(person.email) ||
+          (!person.copyOnly && !("role" in person && isApprover(person))),
+      )
+      .map(async (signer) => {
+        const includeCertificate = !signs(signer.email);
+        const files = includeCertificate ? attachments : [attachments[0]!];
+        const attach = fitsAsAttachments(
+          files,
+          input.emailService.maxAttachmentBytes,
         );
-      }
+        if (!signer.id) {
+          throw new SigningMutationError(
+            "Completed signer records must include an id.",
+            500,
+          );
+        }
 
-      const [signedLink, redactedEvidenceLink] = await Promise.all([
-        createRecipientDownloadLink(
-          {
-            envelopeId: input.envelopeId,
-            fileType: "signed",
-            issuedAt,
-            signerId: signer.id,
-          },
-          {
-            database: input.database,
-          },
-        ),
-        // Recipient certificate downloads resolve to the redacted certificate PDF.
-        createRecipientDownloadLink(
-          {
-            envelopeId: input.envelopeId,
-            fileType: "evidence",
-            issuedAt,
-            signerId: signer.id,
-          },
-          {
-            database: input.database,
-          },
-        ),
-      ]);
+        const [signedLink, redactedEvidenceLink] = await Promise.all([
+          createRecipientDownloadLink(
+            {
+              envelopeId: input.envelopeId,
+              fileType: "signed",
+              issuedAt,
+              signerId: signer.id,
+            },
+            {
+              database: input.database,
+            },
+          ),
+          includeCertificate
+            ? createRecipientDownloadLink(
+                {
+                  envelopeId: input.envelopeId,
+                  fileType: "evidence",
+                  issuedAt,
+                  signerId: signer.id,
+                },
+                {
+                  database: input.database,
+                },
+              )
+            : null,
+        ]);
 
-      return {
-        message: {
-          ...buildCompletionSignerEmail({
-            attached: attach,
-            branding,
-            copyOnly: signer.copyOnly,
-            envelopeId: input.envelopeId,
-            envelopeTitle: input.envelopeTitle,
-            evidenceDownloadUrl: redactedEvidenceLink.url,
-            senderName,
-            signedDownloadUrl: signedLink.url,
-            signerEmail: signer.email,
-            signerName: signer.name,
-          }),
-          ...(attach ? { attachments } : {}),
-        },
-        signerId: signer.id,
-      };
-    }),
+        return {
+          message: {
+            ...buildCompletionSignerEmail({
+              attached: attach,
+              branding,
+              copyOnly: signer.copyOnly,
+              envelopeId: input.envelopeId,
+              envelopeTitle: input.envelopeTitle,
+              evidenceDownloadUrl: redactedEvidenceLink?.url,
+              senderName,
+              signedDownloadUrl: signedLink.url,
+              signerEmail: signer.email,
+              signerName: signer.name,
+            }),
+            ...(attach ? { attachments: files } : {}),
+          },
+          signerId: signer.id,
+        };
+      }),
   );
   // The administrator explicitly configures a private archive mailbox in Vercel.
   // Never expose that address in client settings or copy unrelated addresses.
   const archiveEmail = automaticGmailConfigured()
     ? process.env.SOS_COMPLETION_EMAIL?.trim()
     : undefined;
-  const archiveAttachments = attach
-    ? attachments
-    : fitsAsAttachments(
-          [attachments[0]!],
-          input.emailService.maxAttachmentBytes,
-        )
-      ? [attachments[0]!]
-      : [];
-  const senderIsArchive = Boolean(
-    archiveEmail &&
-    archiveEmail.toLowerCase() === input.sender.email.toLowerCase(),
-  );
-  const archiveMessage = (to: string) => ({
-    ...buildCompletionSenderEmail({
-      branding,
-      envelopeId: input.envelopeId,
-      envelopeTitle: input.envelopeTitle,
-      senderEmail: to,
-      senderName,
-    }),
-    ...(archiveAttachments.length ? { attachments: archiveAttachments } : {}),
-  });
-  const messages = [
-    // Send the archive copy first so a failure to email a signer does not prevent it.
-    ...(archiveEmail && !senderIsArchive
-      ? [{ message: archiveMessage(archiveEmail), signerId: null }]
-      : []),
-    {
-      message: senderIsArchive
-        ? archiveMessage(input.sender.email)
-        : buildCompletionSenderEmail({
-            branding,
-            envelopeId: input.envelopeId,
-            envelopeTitle: input.envelopeTitle,
-            senderEmail: input.sender.email,
-            senderName,
-          }),
+  const employerMessage = (to: string, owner: boolean) => {
+    const pair = owner
+      ? [
+          attachments[0]!,
+          { ...attachments[1]!, content: input.attachments.certificate },
+        ]
+      : attachments;
+    const files = fitsAsAttachments(pair, input.emailService.maxAttachmentBytes)
+      ? pair
+      : pair
+          .filter((file) =>
+            fitsAsAttachments([file], input.emailService.maxAttachmentBytes),
+          )
+          .slice(0, 1);
+    return {
+      message: {
+        ...buildCompletionSenderEmail({
+          branding,
+          envelopeId: input.envelopeId,
+          envelopeTitle: input.envelopeTitle,
+          senderEmail: to,
+          senderName,
+        }),
+        ...(files.length ? { attachments: files } : {}),
+      },
       signerId: null,
-    },
+    };
+  };
+  const messages = [
+    ...(archiveEmail &&
+    address(archiveEmail) !== senderAddress &&
+    !recipients.some((r) => address(r.email) === address(archiveEmail))
+      ? [employerMessage(archiveEmail, false)]
+      : []),
+    ...(!signs(input.sender.email)
+      ? [employerMessage(input.sender.email, true)]
+      : []),
     ...signerMessages,
   ];
 
@@ -3623,6 +3650,7 @@ async function submitSigningOnce(
     try {
       await sendCompletionEmails({
         attachments: {
+          certificate: finalArtifacts.certificate.body,
           recipientCertificate: finalArtifacts.recipientCertificate.body,
           signedPdf: finalArtifacts.signedPdf.body,
         },

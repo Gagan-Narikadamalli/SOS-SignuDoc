@@ -718,7 +718,7 @@ export function EnvelopeDetailShell({
             ) : null}
 
             {record.manualDelivery && isOwnEnvelope && activeRecord.status === "sent" ? <div className="w-full text-sm text-(--secondary)">Gmail delivery is manual. Waiting means a signing link is available, not that email delivery is confirmed. {gmailDrafts ? <GmailDraftList drafts={gmailDrafts} /> : null}</div> : null}
-            {record.manualDelivery && isOwnEnvelope && activeRecord.status === "completed" ? <div className="w-full text-sm text-(--secondary)">Prepare Gmail drafts with private download links to the signed PDF and the recipient certificate. <ShellButton onClick={() => handlePrepareGmailDrafts(true)} loading={isSendingReminder}>Prepare completed-copy emails</ShellButton>{gmailDrafts ? <GmailDraftList drafts={gmailDrafts} /> : null}</div> : null}
+            {record.manualDelivery && isOwnEnvelope && activeRecord.status === "completed" ? <div className="w-full text-sm text-(--secondary)">Signers get the signed PDF. Copy recipients and approvers also get a certificate. <ShellButton onClick={() => handlePrepareGmailDrafts(true)} loading={isSendingReminder}>Prepare completed-copy emails</ShellButton>{gmailDrafts ? <GmailDraftList drafts={gmailDrafts} /> : null}</div> : null}
             {activeRecord.status === "completed" ? (
               <>
                 <ShellButton

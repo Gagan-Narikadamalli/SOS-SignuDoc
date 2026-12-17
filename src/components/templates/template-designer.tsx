@@ -2,8 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
+import { normalizeSigningSteps } from "@/lib/signing-steps";
+import { renumberPrefills } from "@/lib/field-design";
 import Link from "next/link";
-import { FileUp, Plus, X } from "lucide-react";
+import {
+  FileUp,
+  Plus,
+  Trash2,
+  FilePenLine,
+  ArrowUp,
+  ArrowDown,
+} from "lucide-react";
 import { PrepareLiveShell } from "@/components/envelopes/prepare-live-shell";
 import { ShellButton } from "@/components/shared/form-shell";
 import { loadPdfJsModule } from "@/lib/pdfjs-client";
@@ -16,6 +26,16 @@ import {
   createDraftFromDirectUpload,
   createDraftFromForm,
 } from "@/lib/upload-document";
+
+const WordProcessor = dynamic(() => import("./word-processor"), {
+  ssr: false,
+  loading: () => <p className="p-10 text-center">Opening document editor…</p>,
+});
+
+function sequence(roles: TemplateRole[]) {
+  const steps = normalizeSigningSteps(roles.map((r, i) => r.step ?? i + 1));
+  return roles.map((r, i) => ({ ...r, step: steps[i] }));
+}
 
 type Props = {
   maxRoles: number;
@@ -61,11 +81,55 @@ export function TemplateDesigner({
   const [record, setRecord] = useState<PrepareEnvelopeData>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [editing, setEditing] = useState(Boolean(existing));
-  const [initialPreview, setInitialPreview] = useState(preview);
+  const [editing, setEditing] = useState(Boolean(existing && preview));
+  const [documentSource, setDocumentSource] = useState(
+    existing?.documentSource ?? "",
+  );
+  const [writing, setWriting] = useState<"new" | "edit" | File>();
+  const [removing, setRemoving] = useState<string>();
+  const [destination, setDestination] = useState("");
   const [workingFields, setWorkingFields] = useState<FieldPlacement[]>(
     existing?.fields ?? [],
   );
+  const remaining = roles.filter(
+    (r) => r.id !== removing && r.kind !== "approver",
+  );
+  const affected = workingFields.filter(
+    (f) => f.signerId === removing && !f.prefillKey,
+  );
+  function moveRole(index: number, delta: number) {
+    // Swap people and their field assignments while keeping parallel steps together.
+    const positions = sequence(roles);
+    const reordered = [...roles];
+    const from = reordered.splice(index, 1)[0]!;
+    reordered.splice(index + delta, 0, from);
+    setRoles(
+      reordered.map((role, i) => ({ ...role, step: positions[i]!.step })),
+    );
+  }
+  function removeRole(id: string, target: string) {
+    const next = roles.filter((role) => role.id !== id);
+    const signer = next.find((role) => role.kind !== "approver");
+    if (!signer) {
+      setError(
+        "Keep at least one signer. Add a new signer before removing this one.",
+      );
+      return;
+    }
+    setWorkingFields(
+      renumberPrefills(
+        workingFields.flatMap((field) => {
+          if (field.signerId !== id) return [field];
+          if (!field.prefillKey && !target) return [];
+          return [{ ...field, signerId: target || signer.id }];
+        }),
+      ),
+    );
+    setRemoving(undefined);
+    setRoles(sequence(next));
+    setError("");
+  }
+  const [initialPreview, setInitialPreview] = useState(preview);
   const pdfUrl = record?.pdfUrl;
   useEffect(
     () => () => {
@@ -128,9 +192,20 @@ export function TemplateDesigner({
   }, [editing, existing, file, name, roles, workingFields]);
 
   async function save(fields: FieldPlacement[]) {
-    const design = { roles, fields };
+    const design = {
+      roles,
+      fields,
+      ...(file && documentSource
+        ? {
+            documentSource,
+            replace: existing
+              ? { id: existing.id, revision: existing.revision }
+              : undefined,
+          }
+        : {}),
+    };
     let response: Response;
-    if (existing) {
+    if (existing && !file) {
       response = await fetch("/api/templates/" + existing.id, {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -151,6 +226,50 @@ export function TemplateDesigner({
     router.replace("/templates");
     router.refresh();
   }
+
+  if (writing)
+    return (
+      <WordProcessor
+        initial={writing === "edit" ? documentSource : undefined}
+        upload={writing instanceof File ? writing : undefined}
+        title={
+          writing instanceof File
+            ? writing.name.replace(/\.docx$/i, "").slice(0, 160)
+            : name
+        }
+        cancel={() => setWriting(undefined)}
+        done={(pdf, source, title, pages) => {
+          const reset = writing !== "edit" && workingFields.length > 0;
+          const missing = workingFields.filter((f) => f.page > pages).length;
+          if (
+            reset &&
+            !confirm(
+              "Replacing this document will remove its fields. Continue?",
+            )
+          )
+            return;
+          if (
+            !reset &&
+            missing &&
+            !confirm("Remove " + missing + " fields on deleted pages?")
+          )
+            return;
+          if (reset || missing)
+            setWorkingFields(
+              reset
+                ? []
+                : renumberPrefills(
+                    workingFields.filter((f) => f.page <= pages),
+                  ),
+            );
+          setFile(pdf);
+          setDocumentSource(source);
+          setName(title);
+          setWriting(undefined);
+          setError("");
+        }}
+      />
+    );
 
   if (editing && record)
     return (
@@ -185,6 +304,7 @@ export function TemplateDesigner({
         className="panel space-y-6 p-6 sm:p-9"
         onSubmit={(event) => {
           event.preventDefault();
+          if (removing) return;
           const checked = templateRolesSchema.safeParse(roles);
           if (!checked.success) {
             setError(checked.error.issues[0]?.message ?? "Check role names.");
@@ -207,40 +327,82 @@ export function TemplateDesigner({
           </h1>
         </div>
         {!existing && (
-          <label className="relative flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-(--border-strong) bg-(--page) p-7 text-center focus-within:ring-2">
-            <FileUp className="size-8 text-(--accent)" />
-            <strong>{file?.name ?? "Upload PDF"}</strong>
-            <span className="text-sm text-(--secondary)">
-              Drop a file or click to choose · Up to 20 MB
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="relative flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-(--border-strong) bg-(--page) px-3 py-6 text-center hover:border-(--accent) focus-within:ring-2">
+              <FileUp className="size-7 text-(--accent)" />
+              <strong>Upload a document</strong>
+              <span className="text-sm text-(--secondary)">
+                PDF or Word (.docx) · Up to 20 MB
+              </span>
+              <input
+                type="file"
+                aria-label="Upload PDF or DOCX"
+                accept=".pdf,.docx"
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
+                onChange={(event) => {
+                  const next = event.target.files?.[0];
+                  if (!next) return;
+                  event.target.value = "";
+                  if (
+                    next.size > MAX_UPLOAD_SIZE_BYTES ||
+                    !/\.(docx|pdf)$/i.test(next.name)
+                  ) {
+                    setError("Choose a PDF or DOCX up to 20 MB.");
+                    return;
+                  }
+                  if (/\.docx$/i.test(next.name)) {
+                    setWriting(next);
+                    return;
+                  }
+                  if (
+                    (workingFields.length || documentSource) &&
+                    !confirm("Replace the document and clear its fields?")
+                  )
+                    return;
+                  setDocumentSource("");
+                  setWorkingFields([]);
+                  setError("");
+                  setFile(next);
+                  if (!name.trim())
+                    setName(next.name.slice(0, -4).slice(0, 160));
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => setWriting("new")}
+              className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-(--border-strong) px-3 py-6 text-center hover:border-(--accent)"
+            >
+              <FilePenLine className="size-7 text-(--accent)" />
+              <strong>Create your own document</strong>
+              <span className="text-sm text-(--secondary)">
+                Start with a blank page
+              </span>
+            </button>
+          </div>
+        )}
+        {(file || existing) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-(--page) p-3">
+            <span className="truncate text-sm font-semibold">
+              {documentSource
+                ? (name.trim() || "Untitled document") + " · Editable"
+                : (file?.name ?? existing?.name)}
             </span>
-            <input
-              type="file"
-              aria-label="Upload PDF"
-              accept=".pdf,application/pdf"
-              className="absolute inset-0 size-full cursor-pointer opacity-0"
-              onChange={(event) => {
-                const next = event.target.files?.[0];
-                if (!next) return;
-                event.target.value = "";
-                if (
-                  next.size > MAX_UPLOAD_SIZE_BYTES ||
-                  !next.name.toLowerCase().endsWith(".pdf")
-                ) {
-                  setError("Choose a PDF up to 20 MB.");
-                  return;
-                }
-                if (
-                  workingFields.length &&
-                  !confirm("Changing the PDF will clear the fields. Continue?")
-                )
-                  return;
-                setWorkingFields([]);
-                setError("");
-                setFile(next);
-                if (!name.trim()) setName(next.name.slice(0, -4).slice(0, 160));
-              }}
-            />
-          </label>
+            {documentSource && (
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => setWriting("edit")}
+              >
+                Edit document
+              </button>
+            )}
+            {file && workingFields.length > 0 && (
+              <span className="text-sm">
+                Check field positions in preview after changing the document.
+              </span>
+            )}
+          </div>
         )}
         <label className="block text-sm font-semibold">
           Template name
@@ -267,7 +429,7 @@ export function TemplateDesigner({
               <input
                 required
                 aria-label={"Role " + (index + 1)}
-                className="field-input"
+                className="field-input min-w-0"
                 maxLength={60}
                 value={role.name}
                 onChange={(event) =>
@@ -279,41 +441,112 @@ export function TemplateDesigner({
                 }
               />
               {role.kind === "approver" && <span>Approver</span>}
-              {!existing && roles.length > 1 && (
+              {roles.length > 1 && (
+                <div className="flex">
+                  <button
+                    type="button"
+                    className="btn-quiet px-2 disabled:opacity-30"
+                    title={"Move " + role.name + " earlier"}
+                    aria-label={"Move role " + (index + 1) + " up"}
+                    disabled={!!removing || index === 0}
+                    onClick={() => moveRole(index, -1)}
+                  >
+                    <ArrowUp className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-quiet px-2 disabled:opacity-30"
+                    title={"Move " + role.name + " later"}
+                    aria-label={"Move role " + (index + 1) + " down"}
+                    disabled={!!removing || index === roles.length - 1}
+                    onClick={() => moveRole(index, 1)}
+                  >
+                    <ArrowDown className="size-4" />
+                  </button>
+                </div>
+              )}
+              {roles.length > 1 && (
                 <button
                   type="button"
+                  title={"Remove " + role.name}
                   aria-label={"Remove role " + (index + 1)}
                   className="btn-quiet px-2"
+                  disabled={!!removing}
                   onClick={() => {
+                    const next = roles.find(
+                      (r) => r !== role && r.kind !== "approver",
+                    );
                     if (
-                      workingFields.some((field) => field.signerId === role.id)
+                      !next ||
+                      !workingFields.some(
+                        (f) => f.signerId === role.id && !f.prefillKey,
+                      )
                     ) {
-                      setError(
-                        "Reassign or remove the fields for this role first.",
-                      );
+                      removeRole(role.id, next?.id ?? "");
                       return;
                     }
-                    setRoles(roles.filter((r) => r !== role));
+                    setRemoving(role.id);
+                    setDestination(next.id);
+                    setError("");
                   }}
                 >
-                  <X className="size-4" />
+                  <Trash2 className="size-4" />
                 </button>
               )}
             </div>
           ))}
-          {!existing && roles.length < maxRoles && (
+          {removing && (
+            <div className="space-y-3 rounded-xl bg-(--page) p-4">
+              <strong>
+                Remove {roles.find((r) => r.id === removing)?.name}?
+              </strong>
+              <label className="block text-sm">
+                Assigned fields ({affected.length})
+                <select
+                  className="field-input mt-2"
+                  value={destination}
+                  onChange={(e) => setDestination(e.target.value)}
+                >
+                  {remaining.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Move to {r.name}
+                    </option>
+                  ))}
+                  <option value="">Delete these fields</option>
+                </select>
+              </label>
+              <p className="text-sm">Sender prefills will be kept.</p>
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => setRemoving(undefined)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-quiet ml-2"
+                onClick={() => removeRole(removing, destination)}
+              >
+                Remove role
+              </button>
+            </div>
+          )}
+          {!removing && roles.length < maxRoles && (
             <button
               type="button"
               className="btn-quiet"
               onClick={() =>
-                setRoles([
-                  ...roles,
-                  {
-                    id: crypto.randomUUID(),
-                    name: "Signer " + (roles.length + 1),
-                    kind: "signer",
-                  },
-                ])
+                setRoles(
+                  sequence([
+                    ...roles,
+                    {
+                      id: crypto.randomUUID(),
+                      name: "Signer " + (roles.length + 1),
+                      kind: "signer",
+                    },
+                  ]),
+                )
               }
             >
               <Plus className="size-4" />
@@ -328,9 +561,9 @@ export function TemplateDesigner({
         )}
         <ShellButton
           type="submit"
-          disabled={!name.trim() || (!existing && !file)}
+          disabled={!!removing || !name.trim() || (!existing && !file)}
         >
-          Add fields →
+          {existing ? "Review fields →" : "Add fields →"}
         </ShellButton>
       </form>
     </main>

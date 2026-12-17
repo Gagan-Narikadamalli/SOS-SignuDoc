@@ -32,7 +32,7 @@ after(async () => {
   await database.end();
 });
 
-/** A finished envelope whose one signer holds a link to each file. */
+/** A finished envelope whose approver holds a link to each file. */
 async function createFinishedEnvelope() {
   const userId = randomUUID();
   const envelopeId = randomUUID();
@@ -60,8 +60,8 @@ async function createFinishedEnvelope() {
   );
   await database.query(
     `
-      insert into signers (id, envelope_id, name, email, sign_order, status)
-      values ($1, $2, 'Signer', $3, 1, 'signed')
+      insert into signers (id, envelope_id, name, email, sign_order, status, role)
+      values ($1, $2, 'Signer', $3, 1, 'signed','approver')
     `,
     [signerId, envelopeId, `${signerId}@example.test`],
   );
@@ -160,9 +160,9 @@ function failOnLinkWrite(pool: pg.Pool, failAt: number): pg.Pool {
 test("two renewals at once send one email, and its links are the ones that work", async () => {
   const { envelopeId, evidence, signed, signerId } =
     await createFinishedEnvelope();
-  const sent: { evidenceUrl: string; signedUrl: string | null }[] = [];
+  const sent: { evidenceUrl: string | null; signedUrl: string | null }[] = [];
   const sendLinks = async (links: {
-    evidenceUrl: string;
+    evidenceUrl: string | null;
     signedUrl: string | null;
   }) => {
     // Long enough for the other request to overlap.
@@ -247,5 +247,19 @@ test("when the email does not go out the old links are put back, and the signer 
   assert.deepEqual(await storedHashes(envelopeId, signerId), {
     evidence: hashOfLink(sent[1] ?? null),
     signed: hashOfLink(sent[0] ?? null),
+  });
+});
+
+test("a completed signer renewing a signed link receives only the signed PDF", async () => {
+  const { signerId, signed } = await createFinishedEnvelope();
+  await database.query("UPDATE signers SET role='signer' WHERE id=$1", [
+    signerId,
+  ]);
+  await renewRecipientDownloadLinks(signed.token, {
+    database,
+    async sendLinks(links) {
+      assert.ok(links.signedUrl);
+      assert.equal(links.evidenceUrl, null);
+    },
   });
 });

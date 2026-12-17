@@ -64,7 +64,27 @@ export async function POST(request: Request) {
   try {
     if (draftRequest.design !== undefined) {
       const design = z
-        .object({ roles: z.array(z.unknown()), fields: z.array(z.unknown()) })
+        .object({
+          roles: z.array(z.unknown()),
+          fields: z.array(z.unknown()),
+          replace: z
+            .object({
+              id: z.string().uuid(),
+              revision: z.number().int().positive(),
+            })
+            .optional(),
+          documentSource: z
+            .string()
+            .max(3000000)
+            .refine((value) => {
+              try {
+                return Array.isArray(JSON.parse(value)?.data?.main);
+              } catch {
+                return false;
+              }
+            }, "Invalid editable document.")
+            .optional(),
+        })
         .parse(draftRequest.design);
       const template = await saveTemplateDesign(
         session.user.id,

@@ -582,6 +582,7 @@ async function storeTemplate(
   fields: FieldPlacement[],
   database: DbPool,
   storageService: StorageService,
+  documentSource?: string,
 ) {
   const templateId = randomUUID();
   const sourcePdfKey = buildTemplatePdfKey({ templateId, userId });
@@ -615,8 +616,9 @@ async function storeTemplate(
             roles,
             fields,
             created_at,
-            updated_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $10)
+            updated_at,
+            document_source
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $10, $11)
         `,
         [
           templateId,
@@ -629,6 +631,7 @@ async function storeTemplate(
           JSON.stringify(roles),
           JSON.stringify(fields),
           now,
+          documentSource ?? null,
         ],
       );
     }, database);
@@ -817,11 +820,16 @@ export async function getTemplateDesign(
   id: string,
   database: DbExecutor = getDb(),
 ) {
-  const row = await getTemplateRow(userId, id, database);
+  const row = await queryOne<TemplateRow & { documentSource: string | null }>(
+    database,
+    `SELECT ${TEMPLATE_COLUMNS}, document_source AS "documentSource" FROM templates WHERE id=$1 AND user_id=$2`,
+    [id, userId],
+  );
   if (!row) return null;
   return {
     id,
     revision: row.revision,
+    documentSource: row.documentSource,
     name: row.name,
     roles: templateRolesSchema.parse(row.roles),
     fields: fieldPlacementListSchema.parse(row.fields),
@@ -845,7 +853,13 @@ export async function readTemplatePdf(
 // its own field IDs. Only the template designer may set reusable defaults.
 export async function saveTemplateDesign(
   userId: string,
-  input: { name: string; roles: unknown; fields: unknown },
+  input: {
+    name: string;
+    roles: unknown;
+    fields: unknown;
+    documentSource?: string;
+    replace?: { id: string; revision: number };
+  },
   source:
     | { id: string; revision: number }
     | { body: Uint8Array; filename: string; contentType: string },
@@ -894,9 +908,55 @@ export async function saveTemplateDesign(
       );
     return { id: source.id, name };
   }
-  await assertRoomForTemplate(userId, database);
+  if (!input.replace) await assertRoomForTemplate(userId, database);
   const pdf = await importPdfDocument(source);
   checkPages(pdf.pageCount);
+  if (input.replace) {
+    const { id, revision } = input.replace;
+    const row = await getTemplateRow(userId, id, database);
+    if (!row) throw new TemplateError("Template not found.", 404);
+    if (row.revision !== revision)
+      throw new TemplateError("Reopen the latest version before saving.", 409);
+    // Keep the old PDF intact until the owner and revision match at commit.
+    const key = buildTemplatePdfKey({ templateId: randomUUID(), userId });
+    await storageService.putObject({
+      key,
+      body: source.body,
+      contentType: "application/pdf",
+    });
+    try {
+      const result = await database.query(
+        `UPDATE templates SET name=$3, roles=$4::jsonb, fields=$5::jsonb,
+        updated_at=GREATEST(updated_at+1,$6),source_pdf_key=$8,source_pdf_filename=$9,
+        source_pdf_size_bytes=$10,page_count=$11,document_source=$12
+        WHERE id=$1 AND user_id=$2 AND updated_at=$7`,
+        [
+          id,
+          userId,
+          name,
+          JSON.stringify(roles),
+          JSON.stringify(fields),
+          Math.floor(Date.now() / 1000),
+          revision,
+          key,
+          pdf.filename,
+          source.body.length,
+          pdf.pageCount,
+          input.documentSource ?? null,
+        ],
+      );
+      if (!result.rowCount)
+        throw new TemplateError(
+          "This template changed. Reopen it before saving.",
+          409,
+        );
+    } catch (error) {
+      await storageService.deleteObject(key).catch(() => undefined);
+      throw error;
+    }
+    await storageService.deleteObject(row.sourcePdfKey).catch(() => undefined);
+    return { id, name };
+  }
   return storeTemplate(
     userId,
     name,
@@ -906,5 +966,6 @@ export async function saveTemplateDesign(
     fields,
     database,
     storageService,
+    input.documentSource,
   );
 }

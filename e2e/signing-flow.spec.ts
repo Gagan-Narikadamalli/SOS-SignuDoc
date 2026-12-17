@@ -657,7 +657,9 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
       (attachment) => !attachment.filename.includes("certificate"),
     );
 
-    expect(completionEmail.attachments?.length).toBe(2);
+    expect(completionEmail.attachments?.length).toBe(1);
+    expect(completionEmail.text).not.toMatch(/certificate/i);
+    expect(downloadLinks).toHaveLength(1);
     expect(signedAttachment).toBeDefined();
 
     const verification = await recipientContext.request.post("/api/verify", {
@@ -685,10 +687,11 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
   });
 
   await test.step("the sender sees it completed and can download", async () => {
-    await waitForEmail({
+    const senderCopy = await waitForEmail({
       template: "completion_notification",
       to: senderEmail,
     });
+    expect(senderCopy.attachments).toHaveLength(2);
     await page.goto(`/envelopes/${envelopeId}`);
     await expect(page.getByText("Completed", { exact: true })).toBeVisible();
     await expect(

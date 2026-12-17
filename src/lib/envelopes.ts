@@ -5401,10 +5401,14 @@ export async function prepareManualCompletionDrafts(
       id: string;
       email: string;
       name: string;
+      role: string;
     }>(
       tx,
-      `SELECT id, email, name FROM signers WHERE envelope_id = $1 ORDER BY sign_order`,
+      `SELECT id, email, name, role FROM signers WHERE envelope_id = $1 ORDER BY sign_order`,
       [envelopeId],
+    );
+    const signingAddresses = new Set(
+      recipients.filter((r) => r.role === "signer").map((r) => r.email.trim().toLowerCase()),
     );
     const drafts = [];
     for (const recipient of recipients) {
@@ -5412,14 +5416,16 @@ export async function prepareManualCompletionDrafts(
         { envelopeId, signerId: recipient.id, fileType: "signed" },
         { database: tx },
       );
-      const evidence = await createRecipientDownloadLink(
-        { envelopeId, signerId: recipient.id, fileType: "evidence" },
-        { database: tx },
-      );
+      const evidence = signingAddresses.has(recipient.email.trim().toLowerCase())
+        ? null
+        : await createRecipientDownloadLink(
+            { envelopeId, signerId: recipient.id, fileType: "evidence" },
+            { database: tx },
+          );
       drafts.push({
         to: recipient.email,
         subject: `Completed: ${envelope.title}`,
-        body: `Hello ${recipient.name},\n\nYour document has been completed. Use the private links below to download your signed PDF and completion certificate.\n\nSigned PDF: ${signed.url}\nCertificate: ${evidence.url}\n\nPlease do not forward these links.\n\nThank you.`,
+        body: `Hello ${recipient.name},\n\nYour document has been completed.\n\nSigned PDF: ${signed.url}${evidence ? "\nCertificate: " + evidence.url : ""}\n\nPlease do not forward these links.\n\nThank you.`,
       });
     }
     return drafts;

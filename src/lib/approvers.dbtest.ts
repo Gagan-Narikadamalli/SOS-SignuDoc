@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -859,5 +859,57 @@ test("an envelope of approvers only, or with approvers in Part 11 mode or with a
 
   for (const draft of [onlyApprovers, provider, part11]) {
     assert.equal((await envelopeOf(draft.envelopeId)).status, "draft");
+  }
+});
+
+test("completion messages separate the signer PDF, sender certificate and redacted copies", async () => {
+  const { envelopeId, parties, userId } = await createEnvelope([
+    { role: "signer", step: 1 },
+    { role: "approver", step: 1 },
+  ]);
+  const cc = randomUUID();
+  await database.query(
+    `INSERT INTO signers (id,envelope_id,name,email,sign_order,status,role)
+ VALUES ($1,$2,'Copy',$3,3,'pending','cc')`,
+    [cc, envelopeId, cc + "@example.test"],
+  );
+  await act(parties[0]!);
+  await act(parties[1]!);
+  const dir = path.join(workDir, "outbox");
+  const messages = await Promise.all(
+    (await readdir(dir))
+      .filter((f) => f.endsWith(".json"))
+      .map(async (file) =>
+        JSON.parse(await readFile(path.join(dir, file), "utf8")),
+      ),
+  );
+  const mail = (id: string) =>
+    messages.find(
+      (m) =>
+        m.to.includes(id + "@example.test") &&
+        m.subject.includes("fully signed"),
+    );
+  const signer = mail(parties[0]!.id);
+  const sender = mail(userId);
+  const copy = mail(cc);
+  const approver = mail(parties[1]!.id);
+  assert.equal(signer.attachments.length, 1);
+  assert.doesNotMatch(signer.text + signer.html, /certificate/i);
+  assert.equal((signer.text.match(/\/api\/download\//g) ?? []).length, 1);
+  const hashes = (
+    await database.query(
+      "select signed_pdf_sha256, evidence_sha256,recipient_evidence_sha256 from envelopes where id=$1",
+      [envelopeId],
+    )
+  ).rows[0];
+  for (const message of [sender, signer, copy, approver])
+    assert.equal(message.attachments[0].sha256, hashes.signed_pdf_sha256);
+  assert.equal(sender.attachments[1].sha256, hashes.evidence_sha256);
+  for (const message of [copy, approver]) {
+    assert.equal(
+      message.attachments[1].sha256,
+      hashes.recipient_evidence_sha256,
+    );
+    assert.match(message.text, /Redacted certificate/);
   }
 });

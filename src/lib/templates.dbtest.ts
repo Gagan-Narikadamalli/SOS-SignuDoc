@@ -892,3 +892,63 @@ test("design without an envelope, edit privately, then reuse with independent ID
     "Livingston",
   );
 });
+
+test("changing roles keeps author text and document replacement checks ownership and revision", async () => {
+  const owner = await createUser(),
+    other = await createUser();
+  const options = { database, storageService };
+  const source = {
+    body: sourcePdf,
+    filename: "letter.pdf",
+    contentType: "application/pdf",
+  };
+  const employee = { id: "employee", name: "Employee" };
+  const design = {
+    name: "Offer",
+    roles: [employee, { id: "manager", name: "Manager" }],
+    fields: [field("employee", "signature", 0.3)],
+    documentSource: JSON.stringify({
+      data: { main: [{ value: "First letter" }] },
+    }),
+  };
+  const { id } = await saveTemplateDesign(owner, design, source, options);
+  const original = await getTemplateDesign(owner, id, database);
+  assert.ok(original);
+  await saveTemplateDesign(
+    owner,
+    { name: design.name, fields: design.fields, roles: [employee] },
+    { id, revision: original.revision },
+    options,
+  );
+  const edited = await getTemplateDesign(owner, id, database);
+  assert.ok(edited);
+  assert.equal(edited.documentSource, design.documentSource);
+  assert.deepEqual(edited.roles, [employee]);
+  const replacement = {
+    ...design,
+    roles: [employee],
+    replace: { id, revision: edited.revision },
+    documentSource: JSON.stringify({
+      data: { main: [{ value: "New letter" }] },
+    }),
+  };
+  await assert.rejects(
+    saveTemplateDesign(other, replacement, source, options),
+    { statusCode: 404 },
+  );
+  const newPdf = await PDFDocument.create();
+  newPdf.addPage([612, 792]);
+  const newFile = { ...source, body: await newPdf.save() };
+  await saveTemplateDesign(owner, replacement, newFile, options);
+  await assert.rejects(
+    saveTemplateDesign(owner, replacement, source, options),
+    { statusCode: 409 },
+  );
+  const saved = await getTemplateDesign(owner, id, database);
+  assert.equal(saved?.documentSource, replacement.documentSource);
+  assert.deepEqual(
+    Buffer.from((await readTemplatePdf(owner, id, options))!),
+    Buffer.from(newFile.body),
+  );
+  assert.equal((await listTemplatesForUser(owner, database)).length, 1);
+});
