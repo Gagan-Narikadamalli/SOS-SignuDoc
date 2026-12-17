@@ -1,6 +1,17 @@
 "use client";
 
-import { senderVariables, senderVariableKey, setSenderVariableValue } from "@/lib/sender-variables";
+import {
+  numberedFields,
+  renumberPrefills,
+  nextPrefill,
+} from "@/lib/field-design";
+import { FieldAppearance, initialStyle } from "./field-appearance";
+import { PreviewLayer } from "./preview-layer";
+import {
+  senderVariables,
+  senderVariableKey,
+  setSenderVariableValue,
+} from "@/lib/sender-variables";
 
 import {
   CalendarIcon,
@@ -97,7 +108,13 @@ type PrepareFieldType = FieldPlacement["type"];
  */
 type FieldToolId = PrepareFieldType | "yes-no" | "sender-prefill";
 
+type TemplateControls = {
+  preview?: boolean;
+  save: (fields: FieldPlacement[]) => Promise<void>;
+  setup: (fields: FieldPlacement[]) => void;
+};
 type PrepareLiveShellProps = {
+  template?: TemplateControls;
   envelopeId: string;
   initialState?: "error";
   record?: PrepareEnvelopeData;
@@ -108,6 +125,7 @@ type PrepareField = FieldPlacement & {
 };
 
 type LiveFieldSource = Array<{
+  textStyle?: FieldPlacement["textStyle"];
   prefillKey?: string;
   prefillValue?: string;
   dateFormat?: DateFormat;
@@ -162,6 +180,13 @@ type FieldToolButtonProps = {
 };
 
 type FieldEditorProps = {
+  fieldName: string;
+  page: { widthPt: number; heightPt: number };
+  onFormat: (
+    patch: Pick<Partial<FieldPlacement>, "width" | "height" | "textStyle">,
+  ) => void;
+  onValue: (value: string) => void;
+  isTemplate: boolean;
   field: PrepareField;
   /**
    * How many radio buttons or checkboxes share this field's group, itself
@@ -189,7 +214,16 @@ type PersistFieldsResult = {
   redirectPath: string | null;
 };
 const fieldTools: readonly FieldTool[] = [
-  {defaultHeight: 0.045, defaultWidth: 0.24, id: "sender-prefill", label: "Sender prefill", minHeight: 0.0045, minWidth: 0.006, placeholderLabel: "Sender prefill", type: "text"},
+  {
+    defaultHeight: 0.028,
+    defaultWidth: 0.24,
+    id: "sender-prefill",
+    label: "Sender prefill",
+    minHeight: 0.0045,
+    minWidth: 0.006,
+    placeholderLabel: "Sender prefill",
+    type: "text",
+  },
   {
     defaultHeight: 0.07,
     defaultWidth: 0.24,
@@ -357,6 +391,7 @@ function buildLiveFields(
     height: field.height,
     id: field.id ?? `field-${index + 1}`,
     label: field.label,
+    textStyle: field.textStyle,
     prefillKey: field.prefillKey,
     prefillValue: field.prefillValue,
     options: field.options ? [...field.options] : undefined,
@@ -377,7 +412,11 @@ function buildLiveFields(
  * radio buttons, so "Radio button" comes first in the list.
  */
 function getFieldTool(type: PrepareFieldType) {
-  return fieldTools.find((tool) => tool.type === type && tool.id !== "sender-prefill") ?? fieldTools[1];
+  return (
+    fieldTools.find(
+      (tool) => tool.type === type && tool.id !== "sender-prefill",
+    ) ?? fieldTools[1]
+  );
 }
 
 function getToolById(id: FieldToolId) {
@@ -420,6 +459,7 @@ function buildFieldRequest(fields: readonly PrepareField[]) {
       height: roundNormalized(field.height),
       id: field.id,
       label: field.label,
+      textStyle: field.textStyle,
       prefillKey: field.prefillKey,
       prefillValue: field.prefillKey ? field.prefillValue : undefined,
       options: field.type === "dropdown" ? (field.options ?? []) : undefined,
@@ -468,6 +508,7 @@ async function parseJsonResponse<T>(
 }
 
 export function PrepareLiveShell({
+  template,
   envelopeId,
   initialState,
   record,
@@ -480,7 +521,13 @@ export function PrepareLiveShell({
     return <PrepareLiveShellNoSigners envelopeId={envelopeId} />;
   }
 
-  return <PrepareLiveShellContent envelopeId={envelopeId} record={record} />;
+  return (
+    <PrepareLiveShellContent
+      template={template}
+      envelopeId={envelopeId}
+      record={record}
+    />
+  );
 }
 
 // Every recipient is an approver, who has no fields: there is nobody to
@@ -553,12 +600,17 @@ function PrepareLiveShellError({ envelopeId }: { envelopeId: string }) {
 function PrepareLiveShellContent({
   envelopeId,
   record,
+  template,
 }: {
+  template?: TemplateControls;
   envelopeId: string;
   record: PrepareEnvelopeData;
 }) {
+  const isTemplate = Boolean(template);
+  const [preview, setPreview] = useState(Boolean(template?.preview));
+  const [showGuides, setShowGuides] = useState(true);
   const signers = buildLiveSigners(record.signers);
-  const initialFields = buildLiveFields(record.fields);
+  const initialFields = renumberPrefills(buildLiveFields(record.fields));
   const [activePage, setActivePage] = useState(1);
   const [selectedSignerId, setSelectedSignerId] = useState(
     signers[0]?.id ?? "",
@@ -601,7 +653,9 @@ function PrepareLiveShellContent({
 
   currentFieldsRef.current = fields;
 
-  const backHref = `/envelopes/${envelopeId}/signers`;
+  const backHref = isTemplate
+    ? "/templates"
+    : `/envelopes/${envelopeId}/signers`;
 
   const pageCount = record.pages.length;
   const pageFields = fields.filter((field) => field.page === activePage);
@@ -634,8 +688,23 @@ function PrepareLiveShellContent({
   const selectedGroupSize = selectedField
     ? fields.filter((field) => isSameChoice(selectedField, field)).length
     : 0;
+  const numbered = numberedFields(fields);
   const fieldEditorActions = selectedField
     ? {
+        fieldName: numbered.find((item) => item.field.id === selectedField.id)!
+          .name,
+        page: activePageRecord,
+        isTemplate,
+        onValue: (value: string) =>
+          setFields((current) =>
+            setSenderVariableValue(current, selectedField.prefillKey!, value),
+          ),
+        onFormat: (
+          patch: Pick<
+            Partial<FieldPlacement>,
+            "width" | "height" | "textStyle"
+          >,
+        ) => updateField(selectedField.id, patch, setFields),
         onAddCheckbox: () =>
           addCheckboxToGroup(selectedField.id, setFields, setSelectedFieldId),
         onAddRadioButton: () =>
@@ -646,14 +715,47 @@ function PrepareLiveShellContent({
           setDateFormat(selectedField.id, dateFormat, setFields),
         onSetLabel: (label: string | undefined) =>
           updateField(selectedField.id, { label }, setFields),
-        variableNames: senderVariables(fields).map(variable => variable.name),
-        onSetPrefillKey: (name: string) => setFields(current => {
-          const key = name.trim();
-          if (!key) return current;
-          const existing = current.find(field => field.id !== selectedField.id && field.prefillKey && senderVariableKey(field.prefillKey) === senderVariableKey(key));
-          return current.map(field => field.id === selectedField.id ? {...field, prefillKey: existing?.prefillKey ?? key, prefillValue: existing ? (existing.prefillValue ?? "") : (field.prefillValue ?? "")} : field);
-        }),
-        onConvertPrefill: (enabled: boolean) => setFields(current => current.map(field => field.id === selectedField.id ? {...field, required: false, prefillKey: enabled ? `Field ${field.id.slice(0,8)}` : undefined, prefillValue: enabled ? "" : undefined} : field)),
+        variableNames: senderVariables(fields).map((variable) => variable.name),
+        onSetPrefillKey: (name: string) =>
+          setFields((current) => {
+            const key = name.trim();
+            if (!key) return current;
+            const existing = current.find(
+              (field) =>
+                field.id !== selectedField.id &&
+                field.prefillKey &&
+                senderVariableKey(field.prefillKey) === senderVariableKey(key),
+            );
+            return renumberPrefills(
+              current.map((field) =>
+                field.id === selectedField.id
+                  ? {
+                      ...field,
+                      prefillKey: existing?.prefillKey ?? key,
+                      prefillValue: existing
+                        ? (existing.prefillValue ?? "")
+                        : (field.prefillValue ?? ""),
+                    }
+                  : field,
+              ),
+            );
+          }),
+        onConvertPrefill: (enabled: boolean) =>
+          setFields((current) =>
+            renumberPrefills(
+              current.map((field) =>
+                field.id === selectedField.id
+                  ? {
+                      ...field,
+                      required: false,
+                      prefillKey: enabled ? nextPrefill(current) : undefined,
+                      prefillValue: enabled ? "" : undefined,
+                      textStyle: field.textStyle ?? initialStyle("text"),
+                    }
+                  : field,
+              ),
+            ),
+          ),
         onSetOptions: (options: string[]) =>
           updateField(selectedField.id, { options }, setFields),
         onSetRequired: (required: boolean) =>
@@ -668,6 +770,7 @@ function PrepareLiveShellContent({
     : null;
 
   useEffect(() => {
+    if (isTemplate) return;
     let isActive = true;
     let localDocumentUrl: string | null = null;
 
@@ -704,9 +807,10 @@ function PrepareLiveShellContent({
         URL.revokeObjectURL(localDocumentUrl);
       }
     };
-  }, [envelopeId, record.pdfUrl]);
+  }, [envelopeId, record.pdfUrl, isTemplate]);
 
   useEffect(() => {
+    if (isTemplate) return;
     // Leaving the page before the autosave ran would drop the last change.
     // Send it on the way out; keepalive lets the request finish after the
     // page has gone.
@@ -777,10 +881,10 @@ function PrepareLiveShellContent({
       // A link inside the app (the header, say) unmounts it instead.
       flushUnsavedFields();
     };
-  }, [envelopeId]);
+  }, [envelopeId, isTemplate]);
 
   useEffect(() => {
-    if (!selectedFieldId) {
+    if (preview || !selectedFieldId) {
       return;
     }
 
@@ -813,7 +917,7 @@ function PrepareLiveShellContent({
     return () => {
       window.removeEventListener("keydown", handleDeleteFieldKeydown);
     };
-  }, [isFieldInteracting, isMobileToolsOpen, selectedFieldId]);
+  }, [isFieldInteracting, isMobileToolsOpen, selectedFieldId, preview]);
 
   useEffect(() => {
     if (zoomLevel > DEFAULT_DOCUMENT_ZOOM_LEVEL) {
@@ -914,6 +1018,7 @@ function PrepareLiveShellContent({
   persistFieldsRef.current = persistFields;
 
   useEffect(() => {
+    if (isTemplate) return;
     const nextSignature = serializeFieldRequest(fields);
 
     if (nextSignature === lastSavedSignatureRef.current) {
@@ -946,9 +1051,33 @@ function PrepareLiveShellContent({
         autosaveTimeoutRef.current = null;
       }
     };
-  }, [fields, isFieldInteracting]);
+  }, [fields, isFieldInteracting, isTemplate]);
 
+  function openPreview() {
+    setArmedTool(null);
+    setPreview(true);
+    setShowGuides(true);
+    setSaveError(null);
+  }
   async function handleContinue() {
+    if (template) {
+      if (!preview) {
+        openPreview();
+        return;
+      }
+      if (isContinuing) return;
+      setIsContinuing(true);
+      setSaveError(null);
+      try {
+        await template.save(buildFieldRequest(currentFieldsRef.current).fields);
+      } catch (error) {
+        setSaveError(
+          error instanceof Error ? error.message : "Could not save template.",
+        );
+        setIsContinuing(false);
+      }
+      return;
+    }
     if (!canContinue || isContinuing) {
       return;
     }
@@ -990,6 +1119,15 @@ function PrepareLiveShellContent({
   // save fails, the sender stays here with the error, so nothing they can
   // see on the page is lost.
   async function handleBack(event: MouseEvent<HTMLAnchorElement>) {
+    if (preview || template) {
+      event.preventDefault();
+      if (isContinuing) return;
+      if (preview) {
+        setPreview(false);
+        setSaveError(null);
+      } else template?.setup(currentFieldsRef.current);
+      return;
+    }
     // A click that opens Back in a new tab or window leaves this page open,
     // and its autosave still runs, so the browser handles it as usual.
     if (
@@ -1073,73 +1211,156 @@ function PrepareLiveShellContent({
   return (
     <CanvasShell
       backHref={backHref}
-      backLabel="Back"
-      nextDisabled={!canContinue}
-      nextLabel="Next →"
+      backLabel={preview ? "Edit fields" : template ? "Settings" : "Back"}
+      nextDisabled={template ? Boolean(preview && choiceProblem) : !canContinue}
+      nextLabel={template ? (preview ? "Save template" : "Preview") : "Next →"}
       nextLoading={isContinuing}
       onBack={(event) => void handleBack(event)}
       onNext={handleContinue}
-      stepLabel="Step 3 of 4"
-      title={`"${record.title}"`}
+      stepLabel={
+        template
+          ? preview
+            ? "3 of 3 · Preview"
+            : "2 of 3 · Add fields"
+          : preview
+            ? "Preview"
+            : "Step 3 of 4"
+      }
+      title={record.title}
     >
-      <div className="grid min-h-[calc(100vh-73px)] lg:grid-cols-[272px_minmax(0,1fr)_304px]">
-        <aside className="hidden lg:block">
-          <div className="sticky top-[4.5rem] flex max-h-[calc(100vh-4.5rem)] flex-col gap-4 overflow-y-auto py-5 pl-5">
-            <section className="panel space-y-3 rounded-[1.25rem] p-4">
-              <p className="section-eyebrow px-1">Fields</p>
-              <div className="grid gap-2">
-                {fieldTools.map((tool) => (
-                  <FieldToolButton
-                    isActive={armedTool === tool.id}
-                    key={tool.id}
-                    onSelect={() =>
-                      handleToolSelect(
-                        tool.id,
-                        setArmedTool,
-                        setSelectedFieldId,
-                        setIsMobileToolsOpen,
-                      )
-                    }
-                    tool={tool}
-                  />
-                ))}
-              </div>
-            </section>
+      <div
+        className={
+          preview
+            ? "mx-auto max-w-[1050px]"
+            : "grid min-h-[calc(100vh-73px)] lg:grid-cols-[272px_minmax(0,1fr)_304px]"
+        }
+      >
+        {!preview && (
+          <>
+            <aside className="hidden lg:block">
+              <div className="sticky top-[4.5rem] flex max-h-[calc(100vh-4.5rem)] flex-col gap-4 overflow-y-auto py-5 pl-5">
+                <section className="panel space-y-3 rounded-[1.25rem] p-4">
+                  <p className="section-eyebrow px-1">Fields</p>
+                  <div className="grid gap-2">
+                    {fieldTools.map((tool) => (
+                      <FieldToolButton
+                        isActive={armedTool === tool.id}
+                        key={tool.id}
+                        onSelect={() =>
+                          handleToolSelect(
+                            tool.id,
+                            setArmedTool,
+                            setSelectedFieldId,
+                            setIsMobileToolsOpen,
+                          )
+                        }
+                        tool={tool}
+                      />
+                    ))}
+                  </div>
+                </section>
 
-            <section className="panel space-y-3 rounded-[1.25rem] p-4">
-              <div className="flex items-center justify-between px-1">
-                <p className="section-eyebrow">Signers</p>
-                <span className="text-xs font-medium text-(--tertiary)">
-                  {fields.length === 1
-                    ? "1 field placed"
-                    : `${String(fields.length)} fields placed`}
-                </span>
-              </div>
-              <div className="space-y-2">
-                {signers.map((signer) => {
-                  const signerFields = fields.filter(
-                    (field) => field.signerId === signer.id,
-                  );
+                <section className="panel space-y-3 rounded-[1.25rem] p-4">
+                  <div className="flex items-center justify-between px-1">
+                    <p className="section-eyebrow">Signers</p>
+                    <span className="text-xs font-medium text-(--tertiary)">
+                      {fields.length === 1
+                        ? "1 field placed"
+                        : `${String(fields.length)} fields placed`}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {signers.map((signer) => {
+                      const signerFields = fields.filter(
+                        (field) =>
+                          !field.prefillKey && field.signerId === signer.id,
+                      );
 
-                  return (
-                    <SignerCard
-                      fieldCount={signerFields.length}
-                      hasSignatureField={signerFields.some(
-                        (field) => field.type === "signature",
-                      )}
-                      isActive={selectedSignerId === signer.id}
-                      key={signer.id}
-                      onSelect={() => setSelectedSignerId(signer.id)}
-                      signer={signer}
-                    />
-                  );
-                })}
+                      return (
+                        <SignerCard
+                          fieldCount={signerFields.length}
+                          hasSignatureField={signerFields.some(
+                            (field) => field.type === "signature",
+                          )}
+                          isActive={selectedSignerId === signer.id}
+                          key={signer.id}
+                          onSelect={() => setSelectedSignerId(signer.id)}
+                          signer={signer}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
               </div>
-            </section>
-          </div>
-        </aside>
+            </aside>
+          </>
+        )}
 
         <section className="flex min-w-0 flex-col gap-4 p-4 sm:p-5">
+          {template && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <a
+                className="font-semibold text-(--accent-ink)"
+                href="/templates"
+                onClick={(e) => {
+                  if (
+                    isContinuing ||
+                    (serializeFieldRequest(fields) !==
+                      serializeFieldRequest(initialFields) &&
+                      !confirm("Leave without saving these field changes?"))
+                  )
+                    e.preventDefault();
+                }}
+              >
+                ← Templates
+              </a>
+              {preview && template.preview && (
+                <a
+                  className="btn-quiet"
+                  href={`/templates/${envelopeId}/use`}
+                  onClick={(e) => {
+                    if (
+                      serializeFieldRequest(fields) !==
+                        serializeFieldRequest(initialFields) &&
+                      !confirm(
+                        "Use the saved version and discard these changes?",
+                      )
+                    )
+                      e.preventDefault();
+                  }}
+                >
+                  Use saved template
+                </a>
+              )}
+            </div>
+          )}
+          {template && saveError && (
+            <p role="alert" className="notice notice-danger">
+              {saveError}
+            </p>
+          )}
+          {template && (
+            <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
+              Double-click a blue box to edit sender text. Saved values become
+              reusable defaults. Leave personal details blank until you use the
+              template.
+            </p>
+          )}
+          {preview && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>
+                Blue outlines mark sender text. Gold boxes show signer fields.
+              </span>
+              <label className="flex items-center gap-2 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={showGuides}
+                  onChange={(event) => setShowGuides(event.target.checked)}
+                />
+                Show field guides
+              </label>
+            </div>
+          )}
           <div className="panel rounded-[1.25rem] px-4 py-3">
             <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center">
               <div className="flex justify-center lg:justify-start">
@@ -1203,49 +1424,72 @@ function PrepareLiveShellContent({
               </div>
 
               <div className="flex justify-center lg:justify-end">
-                <SaveStatusIndicator
-                  onRetrySave={() =>
-                    void persistFields(currentFieldsRef.current)
-                  }
-                  saveError={saveError}
-                  saveState={saveState}
-                />
+                {template ? (
+                  <span className="text-sm font-bold">
+                    {fields.length} {fields.length === 1 ? "field" : "fields"}
+                  </span>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {!preview && (
+                      <Button variant="secondary" onClick={openPreview}>
+                        Preview
+                      </Button>
+                    )}
+                    <SaveStatusIndicator
+                      onRetrySave={() =>
+                        void persistFields(currentFieldsRef.current)
+                      }
+                      saveError={saveError}
+                      saveState={saveState}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="panel rounded-[1.25rem] p-4 lg:hidden">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-              <label className="grid flex-1 gap-1.5">
-                <span className="text-[0.8125rem] font-semibold text-(--secondary)">
-                  Selected signer
-                </span>
-                <select
-                  aria-label="Selected signer"
-                  className="field-input"
-                  onChange={(event) => setSelectedSignerId(event.target.value)}
-                  value={selectedSignerId}
+          {!preview && (
+            <div className="panel rounded-[1.25rem] p-4 lg:hidden">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <label className="grid flex-1 gap-1.5">
+                  <span className="text-[0.8125rem] font-semibold text-(--secondary)">
+                    Selected signer
+                  </span>
+                  <select
+                    aria-label="Selected signer"
+                    className="field-input"
+                    onChange={(event) =>
+                      setSelectedSignerId(event.target.value)
+                    }
+                    value={selectedSignerId}
+                  >
+                    {signers.map((signer) => (
+                      <option key={signer.id} value={signer.id}>
+                        {signer.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Button
+                  className="min-h-12"
+                  onClick={() => setIsMobileToolsOpen(true)}
+                  ref={openMobileToolsRef}
+                  type="button"
+                  variant="secondary"
                 >
-                  {signers.map((signer) => (
-                    <option key={signer.id} value={signer.id}>
-                      {signer.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Button
-                className="min-h-12"
-                onClick={() => setIsMobileToolsOpen(true)}
-                ref={openMobileToolsRef}
-                type="button"
-                variant="secondary"
-              >
-                Open field tools
-              </Button>
+                  Open field tools
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Not a status region: the page has one, for "Saved". */}
+          {template && preview && missingSignatureSigner && (
+            <p className="notice notice-warning">
+              You can save this layout now. Add a signature for{" "}
+              {missingSignatureSigner.name} before sending.
+            </p>
+          )}
           {choiceProblemMessage ? (
             <p aria-live="polite" className="notice notice-warning">
               {choiceProblemMessage}
@@ -1288,11 +1532,14 @@ function PrepareLiveShellContent({
                       )
                     }
                     style={{
+                      containerType: "inline-size",
                       aspectRatio: `${activePageRecord.widthPt} / ${activePageRecord.heightPt}`,
                     }}
                   >
                     <PdfPageCanvas
-                      documentUrl={preferredDocumentUrl}
+                      documentUrl={
+                        isTemplate ? record.pdfUrl : preferredDocumentUrl
+                      }
                       pageNumber={activePage}
                     />
 
@@ -1321,7 +1568,7 @@ function PrepareLiveShellContent({
                       </button>
                     ) : null}
 
-                    {fields.length === 0 ? (
+                    {!preview && fields.length === 0 ? (
                       <div className="absolute inset-0 z-1 flex items-center justify-center px-6">
                         <div className="max-w-[300px] rounded-[1.25rem] border-2 border-dashed border-(--border-strong) bg-white/92 px-6 py-7 text-center">
                           <p className="text-lg font-extrabold tracking-[-0.02em] text-(--fg)">
@@ -1335,46 +1582,84 @@ function PrepareLiveShellContent({
                       </div>
                     ) : null}
 
-                    {pageFields.map((field) => {
-                      const signer =
-                        signers.find((entry) => entry.id === field.signerId) ??
-                        signers[0];
+                    {preview ? (
+                      <PreviewLayer
+                        key={activePage}
+                        fields={pageFields}
+                        page={activePageRecord}
+                        showGuides={showGuides}
+                      />
+                    ) : (
+                      pageFields.map((field) => {
+                        const signer =
+                          signers.find(
+                            (entry) => entry.id === field.signerId,
+                          ) ?? signers[0];
 
-                      return (
-                        <InteractivePlacedField
-                          coordinateScale={1}
-                          field={field}
-                          isSelected={selectedField?.id === field.id}
-                          key={field.id}
-                          label={
-                            field.prefillKey ? (field.prefillValue?.trim() || `Sender: ${field.prefillKey}`) : field.type === "radio" && field.label
-                              ? `Radio button: ${field.label}`
-                              : field.type === "date" && field.dateFormat
-                                ? dateFormatLabels[field.dateFormat]
-                                : getFieldTool(field.type).placeholderLabel
-                          }
-                          onInteractionChange={setIsFieldInteracting}
-                          onMove={(deltaX, deltaY) =>
-                            moveField(field.id, deltaX, deltaY, setFields)
-                          }
-                          onResize={(corner, deltaX, deltaY) =>
-                            resizeField(
-                              field.id,
-                              corner,
-                              deltaX,
-                              deltaY,
-                              setFields,
-                            )
-                          }
-                          onSelect={() => {
-                            setArmedTool(null);
-                            setSelectedSignerId(field.signerId);
-                            setSelectedFieldId(field.id);
-                          }}
-                          signer={field.prefillKey ? {name: "Sender", color: "#166534", tint: "#dcfce7"} : signer}
-                        />
-                      );
-                    })}
+                        return (
+                          <InteractivePlacedField
+                            pageWidth={activePageRecord.widthPt}
+                            coordinateScale={1}
+                            field={field}
+                            isSelected={selectedField?.id === field.id}
+                            key={field.id}
+                            label={
+                              field.prefillKey
+                                ? field.prefillValue?.trim() ||
+                                  (/^Prefilled \d+$/i.test(field.prefillKey)
+                                    ? "Prefilled"
+                                    : field.prefillKey)
+                                : field.type === "radio" && field.label
+                                  ? `Radio button: ${field.label}`
+                                  : field.type === "date" && field.dateFormat
+                                    ? dateFormatLabels[field.dateFormat]
+                                    : getFieldTool(field.type).placeholderLabel
+                            }
+                            onValue={
+                              field.prefillKey
+                                ? (value) =>
+                                    setFields((current) =>
+                                      setSenderVariableValue(
+                                        current,
+                                        field.prefillKey!,
+                                        value,
+                                      ),
+                                    )
+                                : undefined
+                            }
+                            onInteractionChange={setIsFieldInteracting}
+                            onMove={(deltaX, deltaY) =>
+                              moveField(field.id, deltaX, deltaY, setFields)
+                            }
+                            onResize={(corner, deltaX, deltaY) =>
+                              resizeField(
+                                field.id,
+                                corner,
+                                deltaX,
+                                deltaY,
+                                setFields,
+                              )
+                            }
+                            onSelect={() => {
+                              setArmedTool(null);
+                              setSelectedSignerId(field.signerId);
+                              setSelectedFieldId(field.id);
+                            }}
+                            signer={
+                              field.prefillKey
+                                ? {
+                                    name: "Sender",
+                                    color: "#017bc0",
+                                    tint: field.prefillValue?.trim()
+                                      ? "#ffffffed"
+                                      : "#dff2ff",
+                                  }
+                                : signer
+                            }
+                          />
+                        );
+                      })
+                    )}
 
                     {armedTool ? (
                       <div className="pointer-events-none absolute inset-x-4 bottom-4 z-11 rounded-2xl bg-white/95 px-4 py-3 shadow-(--shadow-lift) ring-1 ring-[rgb(var(--accent-rgb)/0.18)] sm:inset-x-6 sm:bottom-6">
@@ -1388,7 +1673,9 @@ function PrepareLiveShellContent({
                           </span>{" "}
                           for{" "}
                           <span className="font-semibold text-(--fg)">
-                            {selectedSigner.name}
+                            {armedTool === "sender-prefill"
+                              ? "the sender"
+                              : selectedSigner.name}
                           </span>
                           .
                         </p>
@@ -1400,33 +1687,10 @@ function PrepareLiveShellContent({
             </div>
           </div>
 
-          {selectedField && fieldEditorActions ? (
-            <div className="panel rounded-[1.25rem] p-4 lg:hidden">
-              <FieldEditor
-                {...fieldEditorActions}
-                field={selectedField}
-                groupSize={selectedGroupSize}
-                key={selectedField.id}
-                signers={signers}
-              />
-            </div>
-          ) : null}
-
-          <div className="grid gap-4 lg:hidden">
-            <SenderVariablesPanel fields={fields} onValue={(key,value)=>setFields(current=>setSenderVariableValue(current,key,value))}/>
-            <SelectedSignerPanel
-              armedTool={armedTool}
-              selectedSigner={selectedSigner}
-            />
-          </div>
-        </section>
-
-        <aside className="hidden lg:block">
-          <div className="sticky top-[4.5rem] flex max-h-[calc(100vh-4.5rem)] flex-col gap-4 overflow-y-auto py-5 pr-5">
-            <section className="panel space-y-3 rounded-[1.25rem] p-4">
-              <p className="section-eyebrow px-1">Inspector</p>
-              <div>
-                {selectedField && fieldEditorActions ? (
+          {!preview && (
+            <>
+              {selectedField && fieldEditorActions ? (
+                <div className="panel rounded-[1.25rem] p-4 lg:hidden">
                   <FieldEditor
                     {...fieldEditorActions}
                     field={selectedField}
@@ -1434,22 +1698,85 @@ function PrepareLiveShellContent({
                     key={selectedField.id}
                     signers={signers}
                   />
-                ) : (
-                  <EmptyFieldInspector
-                    armedTool={armedTool}
-                    selectedSigner={selectedSigner}
-                  />
-                )}
-              </div>
-            </section>
+                </div>
+              ) : null}
 
-            <SenderVariablesPanel fields={fields} onValue={(key,value)=>setFields(current=>setSenderVariableValue(current,key,value))}/>
-            <SelectedSignerPanel
-              armedTool={armedTool}
-              selectedSigner={selectedSigner}
-            />
-          </div>
-        </aside>
+              <div className="grid gap-4 lg:hidden">
+                <FieldDirectory
+                  fields={fields}
+                  onSelect={(field) => {
+                    setActivePage(field.page);
+                    setArmedTool(null);
+                    setSelectedSignerId(field.signerId);
+                    setSelectedFieldId(field.id);
+                  }}
+                />
+                <SenderVariablesPanel
+                  isTemplate={isTemplate}
+                  fields={fields}
+                  onValue={(key, value) =>
+                    setFields((current) =>
+                      setSenderVariableValue(current, key, value),
+                    )
+                  }
+                />
+                <SelectedSignerPanel
+                  armedTool={armedTool}
+                  selectedSigner={selectedSigner}
+                />
+              </div>
+            </>
+          )}
+        </section>
+
+        {!preview && (
+          <aside className="hidden lg:block">
+            <div className="sticky top-[4.5rem] flex max-h-[calc(100vh-4.5rem)] flex-col gap-4 overflow-y-auto py-5 pr-5">
+              <section className="panel space-y-3 rounded-[1.25rem] p-4">
+                <p className="section-eyebrow px-1">Inspector</p>
+                <div>
+                  {selectedField && fieldEditorActions ? (
+                    <FieldEditor
+                      {...fieldEditorActions}
+                      field={selectedField}
+                      groupSize={selectedGroupSize}
+                      key={selectedField.id}
+                      signers={signers}
+                    />
+                  ) : (
+                    <EmptyFieldInspector
+                      armedTool={armedTool}
+                      selectedSigner={selectedSigner}
+                    />
+                  )}
+                </div>
+              </section>
+
+              <FieldDirectory
+                fields={fields}
+                onSelect={(field) => {
+                  setActivePage(field.page);
+                  setArmedTool(null);
+                  setSelectedSignerId(field.signerId);
+                  setSelectedFieldId(field.id);
+                }}
+              />
+              <SenderVariablesPanel
+                isTemplate={isTemplate}
+                fields={fields}
+                onValue={(key, value) =>
+                  setFields((current) =>
+                    setSenderVariableValue(current, key, value),
+                  )
+                }
+              />
+              <SelectedSignerPanel
+                armedTool={armedTool}
+                selectedSigner={selectedSigner}
+              />
+            </div>
+          </aside>
+        )}
       </div>
 
       {isMobileToolsOpen ? (
@@ -1722,7 +2049,9 @@ function EmptyFieldInspector({
       </p>
       <p className="mt-1.5 text-sm leading-6 text-(--secondary)">
         {activeTool
-          ? `Click the document to place ${activeTool.label.toLowerCase()} for ${selectedSigner.name}.`
+          ? armedTool === "sender-prefill"
+            ? "Click the document to add a locked sender box. Double-click a box to type."
+            : `Click the document to place ${activeTool.label.toLowerCase()} for ${selectedSigner.name}.`
           : "Select a field on the page to edit its settings, or choose a field tool on the left to place a new one."}
       </p>
     </div>
@@ -1838,13 +2167,85 @@ function SaveStatusIndicator({
   );
 }
 
-function SenderVariablesPanel({fields,onValue}:{fields: readonly PrepareField[]; onValue:(key:string,value:string)=>void}) {
-  const variables=senderVariables(fields);
-  if(!variables.length)return null;
-  return <section className="panel space-y-3 rounded-[1.25rem] p-4"><p className="section-eyebrow">Sender variables</p><p className="text-xs text-(--secondary)">Enter each value once. All matching green boxes update together.</p>{variables.map(variable=><label className="block space-y-1" key={variable.key}><span className="text-sm font-bold">{variable.name}</span><span className="ml-2 text-xs text-(--secondary)">{variable.count} place{variable.count===1?"":"s"}</span><textarea rows={2} maxLength={5000} className="field-input resize-y" value={variable.value} onChange={event=>onValue(variable.key,event.target.value)} placeholder="Enter value before sending"/></label>)}</section>;
+function FieldDirectory({
+  fields,
+  onSelect,
+}: {
+  fields: PrepareField[];
+  onSelect: (field: PrepareField) => void;
+}) {
+  if (!fields.length) return null;
+  return (
+    <details className="panel rounded-[1.25rem] p-4">
+      <summary className="cursor-pointer text-sm font-bold">
+        All fields ({fields.length})
+      </summary>
+      <div className="mt-2 max-h-64 overflow-auto">
+        {numberedFields(fields).map(({ field, name }) => (
+          <button
+            key={field.id}
+            type="button"
+            className="flex w-full justify-between gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-(--page)"
+            onClick={() => onSelect(field)}
+          >
+            <span className={field.prefillKey ? "text-sky-700" : ""}>
+              {name}
+            </span>
+            <span>p. {field.page}</span>
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function SenderVariablesPanel({
+  isTemplate,
+  fields,
+  onValue,
+}: {
+  isTemplate: boolean;
+  fields: readonly PrepareField[];
+  onValue: (key: string, value: string) => void;
+}) {
+  const variables = senderVariables(fields);
+  if (!variables.length) return null;
+  return (
+    <section className="panel space-y-3 rounded-[1.25rem] p-4">
+      <p className="section-eyebrow">Sender variables</p>
+      <p className="text-xs text-(--secondary)">
+        Enter each value once. All matching blue boxes update together.
+      </p>
+      {variables.map((variable) => (
+        <label className="block space-y-1" key={variable.key}>
+          <span className="text-sm font-bold">{variable.name}</span>
+          <span className="ml-2 text-xs text-(--secondary)">
+            {variable.count} place{variable.count === 1 ? "" : "s"}
+          </span>
+          <textarea
+            rows={2}
+            maxLength={5000}
+            className="field-input resize-y"
+            value={variable.value}
+            onChange={(event) => onValue(variable.key, event.target.value)}
+            placeholder={
+              isTemplate
+                ? "Optional shared default"
+                : "Enter value before sending"
+            }
+          />
+        </label>
+      ))}
+    </section>
+  );
 }
 
 function FieldEditor({
+  fieldName,
+  page,
+  onFormat,
+  onValue,
+  isTemplate,
   field,
   groupSize,
   onAddCheckbox,
@@ -1861,11 +2262,11 @@ function FieldEditor({
   onSignerChange,
   signers,
 }: FieldEditorProps) {
-  const tool = getFieldTool(field.type);
   const isCheckboxGroup = isGroupedCheckbox(field);
   // A checkbox group's rule says whether an answer is needed.
-  const isOptionalField = canBeOptional(field.type) && !isCheckboxGroup && !field.prefillKey;
-  const [variableDraft,setVariableDraft] = useState<string|null>(null);
+  const isOptionalField =
+    canBeOptional(field.type) && !isCheckboxGroup && !field.prefillKey;
+  const [variableDraft, setVariableDraft] = useState<string | null>(null);
   // What is being typed, kept as typed. The field itself holds the tidied
   // value, and saving hands that back; without a copy of its own the box
   // would lose a trailing space or an empty line in mid-thought. The editor
@@ -1909,44 +2310,127 @@ function FieldEditor({
     <section aria-label="Field settings" role="region">
       <div className="px-1">
         <p className="section-eyebrow">Field settings</p>
-        <p className="mt-1 text-base font-extrabold text-(--fg)">
-          {field.prefillKey ? "Sender prefill" : tool.label}
-        </p>
+        <p className="mt-1 text-base font-extrabold text-(--fg)">{fieldName}</p>
       </div>
 
       <div className="mt-4 space-y-4">
-        {field.type === "text" ? <div className="rounded-xl border border-emerald-200 p-3"><p className="text-sm font-bold">Who fills this field?</p><div className="segmented mt-2 flex"><button type="button" className="segmented-item flex-1" aria-pressed={!field.prefillKey} onClick={()=>{setVariableDraft(null);if(field.prefillKey)onConvertPrefill(false)}}>Signer</button><button type="button" className="segmented-item flex-1" aria-pressed={Boolean(field.prefillKey)} onClick={()=>{if(!field.prefillKey){setVariableDraft(null);onConvertPrefill(true)}}}>Sender</button></div>{field.prefillKey ? <div className="mt-3"><label className="text-sm font-semibold" htmlFor={`${editorId}-variable`}>Variable name</label><input id={`${editorId}-variable`} list={`${editorId}-variables`} className="field-input mt-2" maxLength={100} value={variableDraft ?? field.prefillKey} onChange={event=>setVariableDraft(event.target.value)} onBlur={()=>{if(variableDraft?.trim())onSetPrefillKey(variableDraft);setVariableDraft(null)}} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();event.currentTarget.blur()}}}/><datalist id={`${editorId}-variables`}>{variableNames.map(name=><option key={name} value={name}/>)}</datalist><p className="mt-2 text-xs text-(--secondary)">Use the same variable name in every box that should share a value. Recipients cannot edit sender text.</p></div>:null}</div>:null}
-        {!field.prefillKey ? <div>
-          <p className="px-1 text-[0.8125rem] font-semibold text-(--secondary)">
-            Assigned to
-          </p>
-          <div className="mt-2 grid gap-2">
-            {signers.map((signer) => {
-              const isAssigned = field.signerId === signer.id;
-
-              return (
-                <button
-                  aria-pressed={isAssigned}
-                  className={`flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-left text-sm font-bold transition ${
-                    isAssigned
-                      ? "bg-(--accent-softer) text-(--fg) ring-2 ring-(--accent)"
-                      : "bg-(--surface) text-(--fg) hover:bg-(--accent-softer)"
-                  }`}
-                  key={signer.id}
-                  onClick={() => onSignerChange(signer.id)}
-                  type="button"
+        {field.prefillKey && (
+          <label className="block text-sm font-bold">
+            {isTemplate ? "Default text" : "Sender text"}
+            <textarea
+              className="field-input mt-2 resize-y font-normal"
+              maxLength={5000}
+              rows={2}
+              value={field.prefillValue ?? ""}
+              placeholder={
+                isTemplate ? "Leave blank to fill later" : "Enter text"
+              }
+              onChange={(event) => onValue(event.target.value)}
+            />
+          </label>
+        )}
+        <FieldAppearance field={field} page={page} onChange={onFormat} />
+        {field.type === "text" ? (
+          <div className="rounded-xl border border-sky-200 p-3">
+            <p className="text-sm font-bold">Who fills this field?</p>
+            <div className="segmented mt-2 flex">
+              <button
+                type="button"
+                className="segmented-item flex-1"
+                aria-pressed={!field.prefillKey}
+                onClick={() => {
+                  setVariableDraft(null);
+                  if (field.prefillKey) onConvertPrefill(false);
+                }}
+              >
+                Signer
+              </button>
+              <button
+                type="button"
+                className="segmented-item flex-1"
+                aria-pressed={Boolean(field.prefillKey)}
+                onClick={() => {
+                  if (!field.prefillKey) {
+                    setVariableDraft(null);
+                    onConvertPrefill(true);
+                  }
+                }}
+              >
+                Sender
+              </button>
+            </div>
+            {field.prefillKey ? (
+              <div className="mt-3">
+                <label
+                  className="text-sm font-semibold"
+                  htmlFor={`${editorId}-variable`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="size-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: signer.color }}
-                  />
-                  <span className="truncate">{signer.name}</span>
-                </button>
-              );
-            })}
+                  Variable name
+                </label>
+                <input
+                  id={`${editorId}-variable`}
+                  list={`${editorId}-variables`}
+                  className="field-input mt-2"
+                  maxLength={100}
+                  value={variableDraft ?? field.prefillKey}
+                  onChange={(event) => setVariableDraft(event.target.value)}
+                  onBlur={() => {
+                    if (variableDraft?.trim()) onSetPrefillKey(variableDraft);
+                    setVariableDraft(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
+                <datalist id={`${editorId}-variables`}>
+                  {variableNames.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <p className="mt-2 text-xs text-(--secondary)">
+                  Use the same variable name in every box that should share a
+                  value. Recipients cannot edit sender text.
+                </p>
+              </div>
+            ) : null}
           </div>
-        </div> : null}
+        ) : null}
+        {!field.prefillKey ? (
+          <div>
+            <p className="px-1 text-[0.8125rem] font-semibold text-(--secondary)">
+              Assigned to
+            </p>
+            <div className="mt-2 grid gap-2">
+              {signers.map((signer) => {
+                const isAssigned = field.signerId === signer.id;
+
+                return (
+                  <button
+                    aria-pressed={isAssigned}
+                    className={`flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-left text-sm font-bold transition ${
+                      isAssigned
+                        ? "bg-(--accent-softer) text-(--fg) ring-2 ring-(--accent)"
+                        : "bg-(--surface) text-(--fg) hover:bg-(--accent-softer)"
+                    }`}
+                    key={signer.id}
+                    onClick={() => onSignerChange(signer.id)}
+                    type="button"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: signer.color }}
+                    />
+                    <span className="truncate">{signer.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
 
         {field.type === "dropdown" ? (
           <div>
@@ -2227,7 +2711,7 @@ function placeField(
         ? window.crypto.randomUUID()
         : `field-${fieldCounterRef.current}`,
     label: tool.type === "radio" ? "Option 1" : undefined,
-    prefillKey: tool.id === "sender-prefill" ? `Field ${fieldCounterRef.current}` : undefined,
+    textStyle: tool.id === "sender-prefill" ? initialStyle("text") : undefined,
     prefillValue: tool.id === "sender-prefill" ? "" : undefined,
     options: tool.type === "dropdown" ? [] : undefined,
     page: activePage,
@@ -2247,7 +2731,12 @@ function placeField(
       : [nextField];
 
   releaseStaleFocusForCanvas(document.activeElement);
-  setFields((currentFields) => [...currentFields, ...placed]);
+  setFields((currentFields) => [
+    ...currentFields,
+    ...(tool.id === "sender-prefill"
+      ? [{ ...nextField, prefillKey: nextPrefill(currentFields) }]
+      : placed),
+  ]);
   setSelectedFieldId(nextField.id);
   setArmedTool(null);
 }
@@ -2295,7 +2784,10 @@ function reassignField(
 
 function updateField(
   fieldId: string,
-  patch: Pick<Partial<PrepareField>, "label" | "options">,
+  patch: Pick<
+    Partial<PrepareField>,
+    "label" | "options" | "textStyle" | "width" | "height"
+  >,
   setFields: Dispatch<SetStateAction<PrepareField[]>>,
 ) {
   setFields((currentFields) =>
@@ -2551,7 +3043,7 @@ function deleteField(
     const deleted = currentFields.find((field) => field.id === fieldId);
 
     if (!deleted || !isGroupedCheckbox(deleted)) {
-      return remaining;
+      return renumberPrefills(remaining);
     }
 
     // The last box of a checkbox group goes back to being a checkbox of its

@@ -1,7 +1,11 @@
 "use client";
 
+import Link from "next/link";
+import { Eye, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
+import { renderPdfThumbnail } from "@/lib/pdf-thumbnail";
+import { createSharedSerialQueue } from "@/lib/shared-serial-queue";
 
 import { DocumentThumbnail } from "@/components/shared/document-thumbnail";
 import { ShellButton } from "@/components/shared/form-shell";
@@ -70,7 +74,16 @@ export function TemplatesShell({
   if (initialState === "error") {
     return (
       <div className="space-y-5">
-        <PageHeader description={pageDescription} title="Templates" />
+        <PageHeader
+          description={pageDescription}
+          title="Templates"
+          action={
+            <ShellButton href="/templates/new">
+              <Plus className="size-4" />
+              Create template
+            </ShellButton>
+          }
+        />
         <StatusPanel
           action={{ href: "/templates", label: "Retry" }}
           description="We couldn't load your templates. Try again in a moment."
@@ -83,7 +96,16 @@ export function TemplatesShell({
 
   return (
     <div className="space-y-5">
-      <PageHeader description={pageDescription} title="Templates" />
+      <PageHeader
+        description={pageDescription}
+        title="Templates"
+        action={
+          <ShellButton href="/templates/new">
+            <Plus className="size-4" />
+            Create template
+          </ShellButton>
+        }
+      />
 
       {templates.length === 0 ? (
         <section
@@ -100,8 +122,8 @@ export function TemplatesShell({
                 No templates yet
               </h2>
               <p className="text-[0.9375rem] leading-6 text-(--secondary)">
-                Open any document you have prepared or sent and choose Save as
-                template. Next time, you only name the people who sign.
+                Choose Create template to upload a PDF and place fields. You can
+                also save any prepared document as a template.
               </p>
             </div>
             <ShellButton href="/dashboard">Go to documents</ShellButton>
@@ -116,32 +138,56 @@ export function TemplatesShell({
           <ul className="space-y-3">
             {templates.map((template) => (
               <li
-                className="well flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+                className="well flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between sm:p-5"
                 key={template.id}
               >
-                <div className="min-w-0 space-y-2">
-                  <h2 className="truncate text-[1.0625rem] font-extrabold text-(--fg)">
-                    {template.name}
-                  </h2>
-                  <p className="text-sm leading-6 text-(--secondary)">
-                    {template.pageCountLabel} · {template.fieldCountLabel} ·
-                    Saved {template.createdAtLabel}
-                  </p>
-                  <ul
-                    aria-label={`Signers in ${template.name}`}
-                    className="flex flex-wrap gap-2"
+                <div className="flex min-w-0 items-center gap-4">
+                  <Link
+                    className="group relative block h-[74px] w-14 shrink-0"
+                    title="Click to preview"
+                    aria-label={`Preview ${template.name}`}
+                    href={`/templates/${template.id}/edit?preview=1`}
                   >
-                    {template.roleNames.map((roleName, index) => (
-                      <li
-                        className="pill pill-neutral"
-                        key={`${String(index)}-${roleName}`}
+                    <TemplateThumbnail id={template.id} />
+                    <span className="absolute inset-0 grid place-items-center rounded-md bg-white/70 text-sky-700 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+                      <Eye className="size-6" />
+                    </span>
+                  </Link>
+                  <div className="min-w-0 space-y-2">
+                    <h2 className="truncate text-[1.0625rem] font-extrabold text-(--fg)">
+                      <Link
+                        href={`/templates/${template.id}/edit?preview=1`}
+                        className="hover:underline"
                       >
-                        {index + 1}. {roleName}
-                      </li>
-                    ))}
-                  </ul>
+                        {template.name}
+                      </Link>
+                    </h2>
+                    <p className="text-sm leading-6 text-(--secondary)">
+                      {template.pageCountLabel} · {template.fieldCountLabel} ·
+                      Saved {template.createdAtLabel}
+                    </p>
+                    <ul
+                      aria-label={`Signers in ${template.name}`}
+                      className="flex flex-wrap gap-2"
+                    >
+                      {template.roleNames.map((roleName, index) => (
+                        <li
+                          className="pill pill-neutral"
+                          key={`${String(index)}-${roleName}`}
+                        >
+                          {index + 1}. {roleName}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Link
+                    className="btn-quiet min-h-11 px-3"
+                    href={`/templates/${template.id}/edit`}
+                  >
+                    Edit
+                  </Link>
                   <button
                     aria-label={`Delete the template ${template.name}`}
                     className="btn-quiet btn-quiet-danger min-h-11 px-4"
@@ -224,5 +270,51 @@ export function TemplatesShell({
         </Dialog>
       ) : null}
     </div>
+  );
+}
+
+const thumbnails = createSharedSerialQueue((id: string) =>
+  renderPdfThumbnail({ url: "/api/templates/" + encodeURIComponent(id) }),
+);
+function TemplateThumbnail({ id }: { id: string }) {
+  const target = useRef<HTMLSpanElement>(null);
+  const [image, setImage] = useState("");
+  useEffect(() => {
+    const el = target.current;
+    if (!el) return;
+    let stopped = false;
+    let release: (() => void) | undefined;
+    let objectUrl: string | undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting) || release) return;
+      observer.disconnect();
+      const request = thumbnails.request(id);
+      release = request.release;
+      void request.result
+        .then((blob) => {
+          if (!stopped) {
+            objectUrl = URL.createObjectURL(blob);
+            setImage(objectUrl);
+          }
+        })
+        .catch(() => undefined);
+    });
+    observer.observe(el);
+    return () => {
+      stopped = true;
+      observer.disconnect();
+      release?.();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [id]);
+  return (
+    <span
+      ref={target}
+      aria-hidden="true"
+      className="block size-full rounded-sm bg-white bg-contain bg-center bg-no-repeat shadow-sm"
+      style={image ? { backgroundImage: "url(" + image + ")" } : undefined}
+    >
+      {!image && <DocumentThumbnail title="" />}
+    </span>
   );
 }

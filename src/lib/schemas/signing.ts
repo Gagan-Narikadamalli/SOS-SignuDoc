@@ -3,7 +3,11 @@ import { z } from "zod";
 import { selectionRules } from "../field-choices.ts";
 import { signatureMeanings } from "../types/domain.ts";
 import { envelopePageSchema } from "./envelope.ts";
-import { fieldInputMethodSchema, fieldTypeSchema } from "./field.ts";
+import {
+  fieldTextStyleSchema,
+  fieldInputMethodSchema,
+  fieldTypeSchema,
+} from "./field.ts";
 import {
   emailSchema,
   envelopeTitleSchema,
@@ -25,6 +29,7 @@ export const signingUnavailableStateSchema = z.enum([
 ]);
 
 const signingFieldBaseSchema = z.object({
+  textStyle: fieldTextStyleSchema.optional(),
   /** What a date field stamps. Left out, the day. */
   dateFormat: z.enum(dateFormats).optional(),
   /** The group a radio button or a checkbox belongs to. */

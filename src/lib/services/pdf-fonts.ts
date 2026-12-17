@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import type { FieldTextStyle } from "../schemas/field.ts";
 import fontkit from "@pdf-lib/fontkit";
-import { PDFHexString } from "pdf-lib";
+import { PDFHexString, StandardFonts } from "pdf-lib";
 import type { Color, PDFDocument, PDFFont, PDFPage } from "pdf-lib";
 
 // Fonts for the text SignuDoc draws into finished PDFs: field values on the
@@ -480,6 +481,13 @@ export class TextFace {
     this.fonts = fonts;
   }
 
+  withPrimary(font: PDFFont) {
+    return new TextFace([
+      { font, characters: new Set(font.getCharacterSet()) },
+      ...this.fonts,
+    ]);
+  }
+
   runs(value: string): TextRun[] {
     const runs: TextRun[] = [];
     let current: FaceFont | null = null;
@@ -750,4 +758,46 @@ export async function embedTextFaces(
       ...fallbacks,
     ]),
   };
+}
+
+// Standard PDF faces for styled fields, keeping the existing Unicode fonts
+// for characters outside WinAnsi. Embed each variant once per document.
+const standardFaces = new WeakMap<PDFDocument, Map<StandardFonts, PDFFont>>();
+export function fieldTextFace(
+  document: PDFDocument,
+  fallback: TextFace,
+  style?: FieldTextStyle,
+) {
+  if (!style) return fallback;
+  const variants = {
+    Helvetica: [
+      StandardFonts.Helvetica,
+      StandardFonts.HelveticaBold,
+      StandardFonts.HelveticaOblique,
+      StandardFonts.HelveticaBoldOblique,
+    ],
+    Times: [
+      StandardFonts.TimesRoman,
+      StandardFonts.TimesRomanBold,
+      StandardFonts.TimesRomanItalic,
+      StandardFonts.TimesRomanBoldItalic,
+    ],
+    Courier: [
+      StandardFonts.Courier,
+      StandardFonts.CourierBold,
+      StandardFonts.CourierOblique,
+      StandardFonts.CourierBoldOblique,
+    ],
+  };
+  const variant =
+    variants[style.font][Number(style.bold) + 2 * Number(style.italic)]!;
+  const cache =
+    standardFaces.get(document) ?? new Map<StandardFonts, PDFFont>();
+  standardFaces.set(document, cache);
+  let font = cache.get(variant);
+  if (!font) {
+    font = document.embedStandardFont(variant);
+    cache.set(variant, font);
+  }
+  return fallback.withPrimary(font);
 }

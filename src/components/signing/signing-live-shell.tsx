@@ -44,6 +44,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
+import { BoxText, fontCss } from "@/components/envelopes/field-appearance";
 import { FittedFieldText } from "@/components/ui/fitted-field-text";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -1394,6 +1395,7 @@ export function SigningLiveShell({
                       className="relative overflow-hidden"
                       data-field-viewport
                       style={{
+                        containerType: "inline-size",
                         aspectRatio: `${activePageRecord?.widthPt ?? 8.5} / ${activePageRecord?.heightPt ?? 11}`,
                       }}
                     >
@@ -1405,13 +1407,18 @@ export function SigningLiveShell({
 
                       {isDocumentReady
                         ? pageVisibleFields.map((field) => (
-                            <VisibleFieldStamp field={field} key={field.id} />
+                            <VisibleFieldStamp
+                              pageWidth={activePageRecord?.widthPt ?? 612}
+                              field={field}
+                              key={field.id}
+                            />
                           ))
                         : null}
 
                       {isDocumentReady
                         ? pageCurrentFields.map((field) => (
                             <CurrentSignerField
+                              pageWidth={activePageRecord?.widthPt ?? 612}
                               checkboxValue={Boolean(checkboxValues[field.id])}
                               field={field}
                               key={field.id}
@@ -1936,6 +1943,7 @@ function SigningToolbarStatus({
 }
 
 function CurrentSignerField({
+  pageWidth,
   checkboxValue,
   field,
   isInvalid,
@@ -1948,6 +1956,7 @@ function CurrentSignerField({
   textValue,
   tooLongMessage = null,
 }: {
+  pageWidth: number;
   checkboxValue: boolean;
   field: SigningCurrentField;
   /** True for a number field holding something that is not a number. */
@@ -2023,6 +2032,16 @@ function CurrentSignerField({
         ? localDateLabels[field.dateFormat ?? "date"]
         : signerName;
 
+    if (field.textStyle)
+      return (
+        <div
+          className="absolute z-2 overflow-hidden"
+          style={frame}
+          data-signing-field="true"
+        >
+          <BoxText text={value} style={field.textStyle} pageWidth={pageWidth} />
+        </div>
+      );
     // One line, made smaller if need be, as the signed PDF stamps it.
     return (
       <div
@@ -2056,6 +2075,9 @@ function CurrentSignerField({
           aria-invalid={tooLongMessage ? true : undefined}
           aria-label={getFieldLabel(field)}
           className="h-full w-full border-none bg-transparent px-2 text-sm text-(--fg) outline-none placeholder:text-(--placeholder)"
+          style={
+            field.textStyle ? fontCss(field.textStyle, pageWidth) : undefined
+          }
           id={`signing-field-${field.id}`}
           name={`signing-field-${field.id}`}
           onChange={(event) => onTextChange(event.target.value)}
@@ -2083,6 +2105,9 @@ function CurrentSignerField({
           aria-label={getFieldLabel(field)}
           autoComplete="off"
           className="h-full w-full border-none bg-transparent px-2 text-sm text-(--fg) outline-none placeholder:text-(--placeholder)"
+          style={
+            field.textStyle ? fontCss(field.textStyle, pageWidth) : undefined
+          }
           id={`signing-field-${field.id}`}
           inputMode="decimal"
           name={`signing-field-${field.id}`}
@@ -2106,6 +2131,9 @@ function CurrentSignerField({
           className={`h-full w-full cursor-pointer border-none bg-transparent bg-size-[0.75rem] bg-position-[right_0.25rem_center] pr-5 pl-1.5 text-sm outline-none ${
             textValue ? "text-(--fg)" : "text-(--secondary)"
           }`}
+          style={
+            field.textStyle ? fontCss(field.textStyle, pageWidth) : undefined
+          }
           id={`signing-field-${field.id}`}
           name={`signing-field-${field.id}`}
           onChange={(event) => onTextChange(event.target.value)}
@@ -2200,7 +2228,13 @@ function CurrentSignerField({
   );
 }
 
-function VisibleFieldStamp({ field }: { field: SigningVisibleField }) {
+function VisibleFieldStamp({
+  field,
+  pageWidth,
+}: {
+  field: SigningVisibleField;
+  pageWidth: number;
+}) {
   const frame = getFieldFrame(field);
 
   if (field.type === "radio") {
@@ -2268,6 +2302,21 @@ function VisibleFieldStamp({ field }: { field: SigningVisibleField }) {
     );
   }
 
+  if (field.textStyle && field.value) {
+    return (
+      <div
+        className="pointer-events-none absolute z-1"
+        data-signing-field="true"
+        style={frame}
+      >
+        <BoxText
+          text={field.value}
+          style={field.textStyle}
+          pageWidth={pageWidth}
+        />
+      </div>
+    );
+  }
   const visibleValue = getVisibleFieldValue(field);
   const isTypedSignature =
     field.inputMethod === "typed" &&

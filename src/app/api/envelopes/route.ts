@@ -6,6 +6,7 @@ import {
   buildCreateEnvelopeResponse,
   createDraftEnvelope,
 } from "@/lib/envelopes";
+import { saveTemplateDesign, TemplateError } from "@/lib/templates";
 import { getDb } from "@/lib/db/connection";
 import { envelopeTitleSchema } from "@/lib/schemas/common";
 import { logRouteError } from "@/lib/security/logging";
@@ -61,6 +62,17 @@ export async function POST(request: Request) {
   }
 
   try {
+    if (draftRequest.design !== undefined) {
+      const design = z
+        .object({ roles: z.array(z.unknown()), fields: z.array(z.unknown()) })
+        .parse(draftRequest.design);
+      const template = await saveTemplateDesign(
+        session.user.id,
+        { ...design, name: draftRequest.title },
+        await draftRequest.readSourcePdf(),
+      );
+      return NextResponse.json(template, { status: 201 });
+    }
     const result = await createDraftEnvelope(
       session.user.id,
       {
@@ -76,6 +88,13 @@ export async function POST(request: Request) {
       status: 201,
     });
   } catch (error) {
+    if (error instanceof TemplateError)
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.statusCode },
+      );
+    if (error instanceof z.ZodError && draftRequest.design !== undefined)
+      return invalidRequest(error.issues[0]?.message);
     if (
       error instanceof DocumentImportError ||
       error instanceof PendingUploadError
@@ -107,6 +126,7 @@ type SourcePdf = {
 };
 
 type DraftRequest = {
+  design?: unknown;
   cleanUp: () => Promise<void>;
   readSourcePdf: () => Promise<SourcePdf>;
   title: string;
@@ -151,7 +171,16 @@ async function readFormRequest(
     return invalidRequest("A PDF file is required.");
   }
 
+  let design: unknown;
+  if (formData.has("design")) {
+    try {
+      design = JSON.parse(String(formData.get("design")));
+    } catch {
+      return invalidRequest("Invalid template data.");
+    }
+  }
   return {
+    design,
     cleanUp: async () => undefined,
     readSourcePdf: async () => ({
       body: new Uint8Array(await uploadedFile.arrayBuffer()),
@@ -163,6 +192,7 @@ async function readFormRequest(
 }
 
 const directUploadRequestSchema = z.object({
+  design: z.unknown().optional(),
   filename: z.string().trim().min(1).max(255),
   title: envelopeTitleSchema,
   uploadKey: z.string().min(1).max(512),
@@ -203,6 +233,7 @@ async function readDirectUploadRequest(
   let storageService: StorageService | undefined;
 
   return {
+    design: parsedRequest.data.design,
     cleanUp: async () => {
       if (storageService) {
         await discardPendingUpload({ key: uploadKey, storageService });

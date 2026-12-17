@@ -50,6 +50,15 @@ const MAX_DRAWN_SIGNATURE_DATA_URL_LENGTH =
   "data:image/png;base64,".length +
   Math.ceil(MAX_DRAWN_SIGNATURE_BYTES / 3) * 4;
 
+export const fieldTextStyleSchema = z.object({
+  font: z.enum(["Helvetica", "Times", "Courier"]),
+  size: z.number().int().min(6).max(72),
+  bold: z.boolean(),
+  italic: z.boolean(),
+  align: z.enum(["left", "center", "right"]),
+});
+export type FieldTextStyle = z.infer<typeof fieldTextStyleSchema>;
+
 export const fieldPlacementSchema = z
   .object({
     id: idSchema.optional(),
@@ -63,6 +72,7 @@ export const fieldPlacementSchema = z
     height: normalizedSizeSchema,
     required: z.boolean().default(true),
     label: optionalTrimmedString(120),
+    textStyle: fieldTextStyleSchema.optional(),
     prefillKey: z.string().trim().min(1).max(100).optional(),
     prefillValue: z.string().max(5000).optional(),
     // The choices of a dropdown. A draft may hold fewer than two while the
@@ -85,8 +95,20 @@ export const fieldPlacementSchema = z
     dateFormat: z.enum(dateFormats).optional(),
   })
   .superRefine((field, ctx) => {
-    if ((field.prefillKey !== undefined && (field.type !== "text" || field.required || !isWellFormedUnicode(field.prefillKey))) || (field.prefillValue !== undefined && (!field.prefillKey || !isWellFormedUnicode(field.prefillValue)))) {
-      ctx.addIssue({code: z.ZodIssueCode.custom, message: "Sender variables must be sender-only text fields with a valid variable name.", path: ["prefillKey"]});
+    if (
+      (field.prefillKey !== undefined &&
+        (field.type !== "text" ||
+          field.required ||
+          !isWellFormedUnicode(field.prefillKey))) ||
+      (field.prefillValue !== undefined &&
+        (!field.prefillKey || !isWellFormedUnicode(field.prefillValue)))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Sender variables must be sender-only text fields with a valid variable name.",
+        path: ["prefillKey"],
+      });
     }
     if (field.label !== undefined && !isWellFormedUnicode(field.label)) {
       ctx.addIssue({

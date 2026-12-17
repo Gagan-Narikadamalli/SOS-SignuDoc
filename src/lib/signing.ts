@@ -27,6 +27,7 @@ import {
 } from "./downloads.ts";
 import {
   fieldRecordSchema,
+  type FieldRecord,
   MAX_DRAWN_SIGNATURE_BYTES,
   signingSubmissionSchema,
   type SigningFieldSubmission,
@@ -217,6 +218,7 @@ type SigningFieldRow = {
   prefillValue: string | null;
   checked: boolean | null;
   createdAt: number;
+  textStyle: FieldRecord["textStyle"] | null;
   dateFormat: DateFormat | null;
   envelopeId: string;
   groupId: string | null;
@@ -573,6 +575,7 @@ function mapFieldRow(row: SigningFieldRow) {
     checked: row.checked,
     createdAt: row.createdAt,
     envelopeId: row.envelopeId,
+    textStyle: row.textStyle ?? undefined,
     dateFormat: row.dateFormat ?? undefined,
     groupId: row.groupId ?? undefined,
     selectionCount: row.selectionCount ?? undefined,
@@ -761,6 +764,7 @@ async function listFieldRows(
         group_id AS "groupId",
         selection_rule AS "selectionRule",
         selection_count AS "selectionCount",
+        text_style AS "textStyle",
         date_format AS "dateFormat",
         submitted_at AS "submittedAt",
         created_at AS "createdAt",
@@ -1280,8 +1284,15 @@ function applyCurrentSignerDecline(
   });
 }
 
-async function isManualGmailEnvelope(envelopeId: string, database: DbExecutor): Promise<boolean> {
-  const row = await queryOne<{ found: boolean }>(database, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE envelope_id = $1 AND event = 'sent' AND metadata->>'manualDelivery' = 'true') AS found`, [envelopeId]);
+async function isManualGmailEnvelope(
+  envelopeId: string,
+  database: DbExecutor,
+): Promise<boolean> {
+  const row = await queryOne<{ found: boolean }>(
+    database,
+    `SELECT EXISTS(SELECT 1 FROM audit_events WHERE envelope_id = $1 AND event = 'sent' AND metadata->>'manualDelivery' = 'true') AS found`,
+    [envelopeId],
+  );
   return row?.found === true;
 }
 
@@ -1298,7 +1309,10 @@ async function sendCompletionEmails(input: {
   sender: SenderRow;
   signers: Array<ReturnType<typeof signerRecordSchema.parse>>;
 }) {
-  const manual = await isManualGmailEnvelope(input.envelopeId, input.database ?? getDb());
+  const manual = await isManualGmailEnvelope(
+    input.envelopeId,
+    input.database ?? getDb(),
+  );
   // Existing manually invited envelopes can still email their completed copy once Gmail is configured.
   if (manual && !automaticGmailConfigured()) return;
   const fileNameStem =
@@ -1389,24 +1403,46 @@ async function sendCompletionEmails(input: {
   );
   // The administrator explicitly configures a private archive mailbox in Vercel.
   // Never expose that address in client settings or copy unrelated addresses.
-  const archiveEmail = automaticGmailConfigured() ? process.env.SOS_COMPLETION_EMAIL?.trim() : undefined;
-  const archiveAttachments = attach ? attachments : fitsAsAttachments([attachments[0]!], input.emailService.maxAttachmentBytes) ? [attachments[0]!] : [];
-  const senderIsArchive = Boolean(archiveEmail && archiveEmail.toLowerCase() === input.sender.email.toLowerCase());
+  const archiveEmail = automaticGmailConfigured()
+    ? process.env.SOS_COMPLETION_EMAIL?.trim()
+    : undefined;
+  const archiveAttachments = attach
+    ? attachments
+    : fitsAsAttachments(
+          [attachments[0]!],
+          input.emailService.maxAttachmentBytes,
+        )
+      ? [attachments[0]!]
+      : [];
+  const senderIsArchive = Boolean(
+    archiveEmail &&
+    archiveEmail.toLowerCase() === input.sender.email.toLowerCase(),
+  );
   const archiveMessage = (to: string) => ({
-    ...buildCompletionSenderEmail({branding, envelopeId: input.envelopeId, envelopeTitle: input.envelopeTitle, senderEmail: to, senderName}),
+    ...buildCompletionSenderEmail({
+      branding,
+      envelopeId: input.envelopeId,
+      envelopeTitle: input.envelopeTitle,
+      senderEmail: to,
+      senderName,
+    }),
     ...(archiveAttachments.length ? { attachments: archiveAttachments } : {}),
   });
   const messages = [
     // Send the archive copy first so a failure to email a signer does not prevent it.
-    ...(archiveEmail && !senderIsArchive ? [{message: archiveMessage(archiveEmail), signerId: null}] : []),
+    ...(archiveEmail && !senderIsArchive
+      ? [{ message: archiveMessage(archiveEmail), signerId: null }]
+      : []),
     {
-      message: senderIsArchive ? archiveMessage(input.sender.email) : buildCompletionSenderEmail({
-        branding,
-        envelopeId: input.envelopeId,
-        envelopeTitle: input.envelopeTitle,
-        senderEmail: input.sender.email,
-        senderName,
-      }),
+      message: senderIsArchive
+        ? archiveMessage(input.sender.email)
+        : buildCompletionSenderEmail({
+            branding,
+            envelopeId: input.envelopeId,
+            envelopeTitle: input.envelopeTitle,
+            senderEmail: input.sender.email,
+            senderName,
+          }),
       signerId: null,
     },
     ...signerMessages,
@@ -1884,7 +1920,8 @@ export async function checkSigningFieldFit(
   const field = context.fields.find(
     (entry) =>
       entry.id === parsed.fieldId &&
-      entry.signerId === context.signer.id && !entry.prefillKey &&
+      entry.signerId === context.signer.id &&
+      !entry.prefillKey &&
       (entry.type === "text" ||
         entry.type === "number" ||
         entry.type === "dropdown"),
@@ -2206,8 +2243,11 @@ export async function getSigningPayloadForToken(
   );
 
   const currentSignerFields = context.fields
-    .filter((field) => !field.prefillKey && field.signerId === context.signer.id)
+    .filter(
+      (field) => !field.prefillKey && field.signerId === context.signer.id,
+    )
     .map((field) => ({
+      textStyle: field.textStyle,
       dateFormat: field.dateFormat,
       groupId: field.groupId,
       height: field.height,
@@ -2242,6 +2282,7 @@ export async function getSigningPayloadForToken(
         );
       })
       .map(async (field) => ({
+        textStyle: field.textStyle,
         checked: field.checked ?? null,
         height: field.height,
         id: field.id,
@@ -2253,7 +2294,9 @@ export async function getSigningPayloadForToken(
         page: field.page,
         required: field.required,
         signerId: field.signerId,
-        signerName: field.prefillKey ? "Sender" : (signerNamesById.get(field.signerId) ?? "Signed field"),
+        signerName: field.prefillKey
+          ? "Sender"
+          : (signerNamesById.get(field.signerId) ?? "Signed field"),
         submittedAt: field.submittedAt!,
         type: field.type,
         value: field.value ?? null,
@@ -2555,7 +2598,9 @@ function buildSignerSubmission(
     (
       field,
     ): field is ReturnType<typeof fieldRecordSchema.parse> & { id: string } =>
-      !field.prefillKey && field.signerId === currentSignerId && typeof field.id === "string",
+      !field.prefillKey &&
+      field.signerId === currentSignerId &&
+      typeof field.id === "string",
   );
 
   // An approver has no fields: saving fields and sending both refuse one
@@ -3247,7 +3292,10 @@ async function submitSigningOnce(
       // Nobody to invite while others in this step are still signing. In
       // an embedded envelope nobody is emailed: the app starts the next
       // step's turns, and the signer.signed webhook shows who is next.
-      const invitations = embedded || (await isManualGmailEnvelope(context.envelope.id, database)) ? [] : nextSignerDeliveries;
+      const invitations =
+        embedded || (await isManualGmailEnvelope(context.envelope.id, database))
+          ? []
+          : nextSignerDeliveries;
       // The signature is saved by now, so a failed lookup only leaves the
       // invitations without the name of who each is for.
       const sharingEmail =
@@ -3999,29 +4047,29 @@ async function declineSigningOnce(
 
   try {
     if (!(await isManualGmailEnvelope(context.envelope.id, database))) {
-    const delivery = await emailService.send(
-      buildDeclineNotificationEmail({
-        branding: await getBranding(),
-        declineReason,
-        envelopeId: context.envelope.id,
-        envelopeTitle: context.envelope.title,
-        rejected: isApprover(context.signer),
-        senderEmail: context.sender.email,
-        senderName: normalizeSenderName(context.sender),
-        signerEmail: context.signer.email,
-        signerName: context.signer.name,
-      }),
-    );
+      const delivery = await emailService.send(
+        buildDeclineNotificationEmail({
+          branding: await getBranding(),
+          declineReason,
+          envelopeId: context.envelope.id,
+          envelopeTitle: context.envelope.title,
+          rejected: isApprover(context.signer),
+          senderEmail: context.sender.email,
+          senderName: normalizeSenderName(context.sender),
+          signerEmail: context.signer.email,
+          signerName: context.signer.name,
+        }),
+      );
 
-    await recordEmailSent(
-      {
-        envelopeId: context.envelope.id,
-        messageId: delivery.messageId,
-        recipient: context.sender.email,
-        template: "decline_notification",
-      },
-      database,
-    );
+      await recordEmailSent(
+        {
+          envelopeId: context.envelope.id,
+          messageId: delivery.messageId,
+          recipient: context.sender.email,
+          template: "decline_notification",
+        },
+        database,
+      );
     }
   } catch (error) {
     console.error(

@@ -91,6 +91,7 @@ type SignerRow = {
 type FieldRow = {
   checked: boolean | null;
   createdAt: number;
+  textStyle: FieldRecord["textStyle"] | null;
   dateFormat: DateFormat | null;
   envelopeId: string;
   groupId: string | null;
@@ -179,6 +180,7 @@ function mapFieldRow(row: FieldRow): FieldRecord {
     checked: row.checked,
     createdAt: row.createdAt,
     envelopeId: row.envelopeId,
+    textStyle: row.textStyle ?? undefined,
     dateFormat: row.dateFormat ?? undefined,
     groupId: row.groupId ?? undefined,
     selectionCount: row.selectionCount ?? undefined,
@@ -493,6 +495,7 @@ async function listFieldsForEnvelope(
         group_id AS "groupId",
         selection_rule AS "selectionRule",
         selection_count AS "selectionCount",
+        text_style AS "textStyle",
         date_format AS "dateFormat",
         submitted_at AS "submittedAt",
         created_at AS "createdAt",

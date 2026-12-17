@@ -16,12 +16,14 @@ type PdfRenderTask = ReturnType<PdfPageProxy["render"]>;
 export type PdfPageRenderState = "error" | "loading" | "ready";
 
 type PdfPageCanvasProps = {
+  transparent?: boolean;
   documentUrl: string | null;
   onRenderStateChange?: (state: PdfPageRenderState) => void;
   pageNumber: number;
 };
 
 export function PdfPageCanvas({
+  transparent = false,
   documentUrl,
   onRenderStateChange,
   pageNumber,
@@ -190,6 +192,7 @@ export function PdfPageCanvas({
         context.clearRect(0, 0, canvas.width, canvas.height);
 
         renderTask = page.render({
+          background: transparent ? "rgba(0,0,0,0)" : undefined,
           canvasContext: context,
           transform:
             outputScale === 1
@@ -226,7 +229,13 @@ export function PdfPageCanvas({
       renderTask?.cancel();
       activePage?.cleanup();
     };
-  }, [documentProxy, pageNumber, viewportSize.height, viewportSize.width]);
+  }, [
+    documentProxy,
+    pageNumber,
+    viewportSize.height,
+    viewportSize.width,
+    transparent,
+  ]);
 
   useEffect(() => {
     onRenderStateChange?.(renderState);

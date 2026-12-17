@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  createDraftFromDirectUpload,
+  createDraftFromForm,
+} from "@/lib/upload-document";
 import { FileTextIcon, UploadIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -270,45 +274,6 @@ function UploadShellLayout({
       </section>
     </div>
   );
-}
-
-// Sends the PDF straight to Vercel Blob with a signed URL from /api/uploads,
-// then tells the app where it is. The Blob SDK is loaded only when used.
-async function createDraftFromDirectUpload(input: {
-  file: File;
-  title: string;
-  uploadPrefix: string;
-}) {
-  const { uploadPresigned } = await import("@vercel/blob/client");
-  const uploadKey = `${input.uploadPrefix}${crypto.randomUUID()}.pdf`;
-
-  await uploadPresigned(uploadKey, input.file, {
-    access: "private",
-    contentType: "application/pdf",
-    handleUploadUrl: "/api/uploads",
-  });
-
-  return fetch("/api/envelopes", {
-    body: JSON.stringify({
-      filename: input.file.name,
-      title: input.title,
-      uploadKey,
-    }),
-    headers: { "content-type": "application/json" },
-    method: "POST",
-  });
-}
-
-async function createDraftFromForm(input: { file: File; title: string }) {
-  const formData = new FormData();
-
-  formData.append("file", input.file);
-  formData.append("title", input.title);
-
-  return fetch("/api/envelopes", {
-    body: formData,
-    method: "POST",
-  });
 }
 
 type UploadShellProps = {

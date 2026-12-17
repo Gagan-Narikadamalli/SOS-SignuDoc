@@ -2,10 +2,13 @@
 
 import {
   useRef,
+  useState,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
+import { BoxText, fontCss, initialStyle } from "./field-appearance";
+import type { FieldTextStyle } from "@/lib/schemas/field";
 import { FittedFieldText } from "@/components/ui/fitted-field-text";
 import { releaseStaleFocusForCanvas } from "@/lib/prepare-shortcuts";
 import { type FieldResizeHandle } from "@/lib/utils/pdf-coords";
@@ -40,8 +43,12 @@ const resizeHandles: ReadonlyArray<{
 ] as const;
 
 type InteractivePlacedFieldProps = {
+  pageWidth: number;
   coordinateScale: number;
   field: {
+    textStyle?: FieldTextStyle;
+    prefillKey?: string;
+    prefillValue?: string;
     height: number;
     required: boolean;
     type: string;
@@ -55,6 +62,7 @@ type InteractivePlacedFieldProps = {
   onMove: (deltaX: number, deltaY: number) => void;
   onResize: (corner: FieldResizeHandle, deltaX: number, deltaY: number) => void;
   onSelect: () => void;
+  onValue?: (value: string) => void;
   signer: {
     color: string;
     name: string;
@@ -75,6 +83,7 @@ type PointerGesture = {
 };
 
 export function InteractivePlacedField({
+  pageWidth,
   coordinateScale,
   field,
   isSelected,
@@ -83,8 +92,10 @@ export function InteractivePlacedField({
   onMove,
   onResize,
   onSelect,
+  onValue,
   signer,
 }: InteractivePlacedFieldProps) {
+  const [typing, setTyping] = useState(false);
   const gestureRef = useRef<PointerGesture | null>(null);
   const percentMultiplier = 100 / coordinateScale;
   const isRadio = field.type === "radio";
@@ -213,11 +224,13 @@ export function InteractivePlacedField({
     <div
       aria-label={`${signer.name} · ${label}`}
       aria-pressed={isSelected}
-      className={`field-box absolute z-2 flex touch-none select-none items-center justify-center overflow-visible border-2 text-center text-[11px] font-semibold shadow-(--shadow-card) transition ${
+      className={`${field.textStyle ? "" : "field-box"} absolute z-2 flex touch-none select-none items-center justify-center overflow-visible border-2 text-center text-[11px] font-semibold shadow-(--shadow-card) transition ${
         isSelected
           ? "ring-4 ring-[rgba(28,29,43,0.10)]"
           : "hover:ring-2 hover:ring-[rgba(28,29,43,0.08)]"
       } cursor-grab ${isRadio ? "rounded-full p-0" : isCheckbox ? "rounded-[0.25rem] p-0" : "rounded-[0.375rem] px-1"}`}
+      onDoubleClick={onValue ? () => setTyping(true) : undefined}
+      title={onValue ? "Double-click to type directly in this box" : undefined}
       onKeyDown={handleKeyboardSelect}
       onPointerCancel={endGesture}
       onPointerDown={(event) => beginGesture(event, "move")}
@@ -226,6 +239,9 @@ export function InteractivePlacedField({
       role="button"
       data-placed-field="true"
       style={{
+        ...(field.prefillKey
+          ? { borderWidth: 1, padding: 0, borderRadius: 2, boxShadow: "none" }
+          : {}),
         backgroundColor: signer.tint,
         borderColor: signer.color,
         color: signer.color,
@@ -236,7 +252,25 @@ export function InteractivePlacedField({
       }}
       tabIndex={0}
     >
-      {showInlineLabel ? (
+      {typing && isSelected && onValue ? (
+        <textarea
+          autoFocus
+          aria-label={"Edit " + field.prefillKey}
+          className="size-full resize-none bg-white px-[2px] text-black outline-none"
+          style={fontCss(field.textStyle ?? initialStyle("text"), pageWidth)}
+          value={field.prefillValue ?? ""}
+          maxLength={5000}
+          onPointerDown={(event) => event.stopPropagation()}
+          onChange={(event) => onValue(event.target.value)}
+          onBlur={() => setTyping(false)}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Escape") event.currentTarget.blur();
+          }}
+        />
+      ) : showInlineLabel && field.textStyle ? (
+        <BoxText style={field.textStyle} text={label} pageWidth={pageWidth} />
+      ) : showInlineLabel ? (
         <FittedFieldText
           className="pointer-events-none max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-1"
           maxPixels={11}

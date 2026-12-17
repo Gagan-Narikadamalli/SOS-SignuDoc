@@ -4,7 +4,13 @@ import { requireVerifiedSenderSession } from "@/lib/auth/route-session";
 import { getDb } from "@/lib/db/connection";
 import { logRouteError } from "@/lib/security/logging";
 import { getClientIpAddress, getRequestPathname } from "@/lib/security/request";
-import { deleteTemplate, TemplateError } from "@/lib/templates";
+import { z } from "zod";
+import {
+  deleteTemplate,
+  saveTemplateDesign,
+  readTemplatePdf,
+  TemplateError,
+} from "@/lib/templates";
 
 type TemplateRouteContext = {
   params: Promise<{
@@ -46,5 +52,55 @@ export async function DELETE(request: Request, context: TemplateRouteContext) {
       { error: "Unable to delete this template." },
       { status: 500 },
     );
+  }
+}
+
+export async function GET(request: Request, context: TemplateRouteContext) {
+  const session = await requireVerifiedSenderSession(request);
+  if (session instanceof Response) return session;
+  const { id } = await context.params;
+  const pdf = await readTemplatePdf(session.user.id, id);
+  if (!pdf) return new Response(null, { status: 404 });
+  return new Response(new Blob([new Uint8Array(pdf)]).stream(), {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Cache-Control": "private, no-store",
+      "Content-Disposition": "inline; filename=template.pdf",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+export async function PUT(request: Request, context: TemplateRouteContext) {
+  const session = await requireVerifiedSenderSession(request);
+  if (session instanceof Response) return session;
+  const { id } = await context.params;
+  try {
+    const input = z
+      .object({
+        name: z.string(),
+        roles: z.array(z.unknown()),
+        fields: z.array(z.unknown()),
+        revision: z.number().int().nonnegative(),
+      })
+      .parse(await request.json().catch(() => null));
+    return NextResponse.json(
+      await saveTemplateDesign(session.user.id, input, {
+        id,
+        revision: input.revision,
+      }),
+    );
+  } catch (error) {
+    if (error instanceof TemplateError)
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.statusCode },
+      );
+    if (error instanceof z.ZodError)
+      return NextResponse.json(
+        { error: error.issues[0]?.message },
+        { status: 400 },
+      );
+    throw error;
   }
 }

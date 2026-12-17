@@ -15,7 +15,7 @@ import { describeSignerCorrectedEvent } from "./audit.ts";
 import { isCapturedMessageId } from "./captured-email.ts";
 import { canonicalJson } from "../utils/canonical-json.ts";
 import { normalizedRectToPdfRect } from "../utils/pdf-coords.ts";
-import { embedTextFaces, type TextFace } from "./pdf-fonts.ts";
+import { embedTextFaces, fieldTextFace, type TextFace } from "./pdf-fonts.ts";
 import {
   drawOnDisplayedPage,
   fieldOnDisplayedPage,
@@ -388,7 +388,13 @@ function layoutAtSize(
   size: number,
   splitLongWords: boolean,
 ): FieldTextLayout {
-  const lines = wrapFieldText(font, size, maxWidth, text, splitLongWords);
+  const lines = text
+    .split(/\r?\n/)
+    .flatMap((line) =>
+      line.trim()
+        ? wrapFieldText(font, size, maxWidth, line, splitLongWords)
+        : [""],
+    );
   const blockHeight =
     lines.length === 0
       ? 0
@@ -508,7 +514,7 @@ function getTextFieldBox(rect: { heightPt: number; widthPt: number }) {
  */
 export function measureFieldTextFit(
   font: TextFace,
-  field: Pick<FieldRecord, "height" | "width" | "x" | "y">,
+  field: Pick<FieldRecord, "textStyle" | "height" | "width" | "x" | "y">,
   page: Pick<StoredPageSize, "heightPt" | "widthPt">,
   value: string,
 ): { fits: true } | { fits: false; maxCharacters: number } {
@@ -552,7 +558,10 @@ export function measureFieldTextFit(
  */
 export async function findTypedValueTooLongForField(
   entries: ReadonlyArray<{
-    field: Pick<FieldRecord, "height" | "page" | "width" | "x" | "y">;
+    field: Pick<
+      FieldRecord,
+      "textStyle" | "height" | "page" | "width" | "x" | "y"
+    >;
     value: string;
   }>,
   pages: readonly StoredPageSize[],
@@ -567,14 +576,15 @@ export async function findTypedValueTooLongForField(
     return null;
   }
 
+  const document = await PDFDocument.create();
   const faces = await embedTextFaces(
-    await PDFDocument.create(),
+    document,
     measurable.map((entry) => entry.value),
   );
 
   for (const entry of measurable) {
     const fit = measureFieldTextFit(
-      faces.regular,
+      fieldTextFace(document, faces.regular, entry.field.textStyle),
       entry.field,
       entry.pageSize,
       entry.value,
@@ -844,14 +854,21 @@ async function drawFieldValue(
       // Signing refuses a typed value that would only fit below a readable
       // size, but a dropdown choice, or a value accepted earlier, is still
       // drawn whole, never cut off.
+      const font = fieldTextFace(
+        pdfDocument,
+        fonts.auditRegular,
+        field.textStyle,
+      );
       const box = getTextFieldBox(rect);
+      if (field.textStyle)
+        box.preferredSize = Math.min(box.maxHeight, field.textStyle.size);
       // A date or a name is always drawn on one line, made smaller if need
       // be, because the signing page shows it on one line and the stamp must
       // match what the signer saw. Even below the readable size it is not
       // wrapped: a narrow box gives a small stamp, not a different layout.
       const oneLineSize = Math.min(
         box.preferredSize,
-        box.maxWidth / fonts.auditRegular.widthOfTextAtSize(textValue, 1),
+        box.maxWidth / font.widthOfTextAtSize(textValue, 1),
       );
       let layout =
         field.type === "date" || field.type === "name"
@@ -862,7 +879,7 @@ async function drawFieldValue(
               size: oneLineSize,
             }
           : layoutFieldText(
-              fonts.auditRegular,
+              font,
               textValue,
               box.maxWidth,
               box.maxHeight,
@@ -876,7 +893,7 @@ async function drawFieldValue(
         floor /= 2
       ) {
         layout = layoutFieldText(
-          fonts.auditRegular,
+          font,
           textValue,
           box.maxWidth,
           box.maxHeight,
@@ -888,17 +905,24 @@ async function drawFieldValue(
       const { size } = layout;
       const top = rect.yPt + (rect.heightPt + layout.blockHeight) / 2;
       // A date or a name is centred in its box, as the signing page shows it.
-      const centred = field.type === "date" || field.type === "name";
+      const align =
+        field.textStyle?.align ??
+        (field.type === "date" || field.type === "name" ? "center" : "left");
 
       layout.lines.forEach((line, index) => {
-        const lineWidth = fonts.auditRegular.widthOfTextAtSize(line, size);
+        const lineWidth = font.widthOfTextAtSize(line, size);
 
-        fonts.auditRegular.drawText(page, line, {
+        font.drawText(page, line, {
           color: rgb(0.12, 0.12, 0.12),
           size,
-          x: centred
-            ? rect.xPt + Math.max(box.padding, (rect.widthPt - lineWidth) / 2)
-            : rect.xPt + box.padding,
+          x:
+            align === "right"
+              ? rect.xPt +
+                Math.max(box.padding, rect.widthPt - lineWidth - box.padding)
+              : align === "center"
+                ? rect.xPt +
+                  Math.max(box.padding, (rect.widthPt - lineWidth) / 2)
+                : rect.xPt + box.padding,
           y: top - size * 0.8 - index * size * FIELD_TEXT_LINE_HEIGHT,
         });
       });
@@ -2271,7 +2295,10 @@ function describeSignerEvidence(
 function describeEventEvidence(event: AuditEventRecord): string[] {
   const details: string[] = [];
   const metadata = event.metadata ?? {};
-  if (metadata.manualDelivery === true) details.push("Signing link prepared for manual Gmail delivery; email transmission not verified.");
+  if (metadata.manualDelivery === true)
+    details.push(
+      "Signing link prepared for manual Gmail delivery; email transmission not verified.",
+    );
 
   if (event.ipAddress || event.userAgent) {
     details.push(

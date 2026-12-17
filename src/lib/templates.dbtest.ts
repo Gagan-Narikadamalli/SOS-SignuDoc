@@ -29,6 +29,9 @@ import {
   createDraftFromTemplate,
   deleteTemplate,
   getUseTemplateDataForUser,
+  getTemplateDesign,
+  saveTemplateDesign,
+  readTemplatePdf,
   listTemplatesForUser,
   MAX_TEMPLATES_PER_USER,
   saveEnvelopeAsTemplate,
@@ -789,5 +792,103 @@ test("a template saved while its account is being deleted leaves no document beh
     (await database.query(`select 1 from "user" where id = $1`, [userId]))
       .rowCount,
     0,
+  );
+});
+
+test("design without an envelope, edit privately, then reuse with independent IDs and typography", async () => {
+  const owner = await createUser(),
+    other = await createUser();
+  const options = { database, storageService };
+  const textStyle = {
+    font: "Times",
+    size: 15,
+    bold: true,
+    italic: false,
+    align: "left",
+  };
+  const design = {
+    name: "Offer",
+    roles: [{ id: "staff", name: "Employee" }],
+    fields: [
+      field("staff", "text", 0.2, {
+        page: 2,
+        id: "temporary",
+        required: false,
+        prefillKey: "Location",
+        prefillValue: "Livingston",
+        textStyle,
+      }),
+      field("staff", "signature", 0.5),
+    ],
+  };
+  const { id } = await saveTemplateDesign(
+    owner,
+    design,
+    { body: sourcePdf, filename: "offer.pdf", contentType: "application/pdf" },
+    options,
+  );
+  const saved = await getTemplateDesign(owner, id, database);
+  assert.ok(saved);
+  assert.equal(saved.fields[0]?.id, undefined);
+  assert.equal(await getTemplateDesign(other, id, database), null);
+  assert.equal(await readTemplatePdf(other, id, options), null);
+  const source = { id, revision: saved.revision };
+  await assert.rejects(saveTemplateDesign(other, design, source, options), {
+    statusCode: 404,
+  });
+  await assert.rejects(
+    saveTemplateDesign(
+      owner,
+      { ...design, fields: [field("staff", "signature", 0.4, { page: 3 })] },
+      source,
+      options,
+    ),
+    { statusCode: 400 },
+  );
+  await saveTemplateDesign(
+    owner,
+    { ...design, name: "New offer" },
+    source,
+    options,
+  );
+  await assert.rejects(saveTemplateDesign(owner, design, source, options), {
+    statusCode: 409,
+  });
+  const ids = new Set();
+  for (const name of ["Alex", "Taylor"]) {
+    const draft = await createDraftFromTemplate(
+      owner,
+      id,
+      { title: name, signers: [{ name, email: name + "@example.test" }] },
+      options,
+    );
+    const record = await getPrepareEnvelopeDataForUser(
+      owner,
+      draft.envelopeId,
+      { database },
+    );
+    assert.ok(record);
+    assert.deepEqual(
+      record.fields.map((f) => f.page),
+      [2, 1],
+    );
+    assert.deepEqual(record.fields[0]?.textStyle, textStyle);
+    assert.equal(record.fields[0]?.prefillValue, "Livingston");
+    ids.add(record.fields[0]?.id);
+    await replaceDraftEnvelopeFields(
+      owner,
+      draft.envelopeId,
+      {
+        fields: record.fields.map((f) =>
+          f.prefillKey ? { ...f, prefillValue: name } : f,
+        ),
+      },
+      database,
+    );
+  }
+  assert.equal(ids.size, 2);
+  assert.equal(
+    (await getTemplateDesign(owner, id, database))?.fields[0]?.prefillValue,
+    "Livingston",
   );
 });

@@ -23,7 +23,10 @@ import {
   describeChoiceFieldProblem,
   findChoiceFieldProblem,
 } from "./field-choices.ts";
-import { fieldPlacementListSchema } from "./schemas/field.ts";
+import {
+  fieldPlacementListSchema,
+  type FieldPlacement,
+} from "./schemas/field.ts";
 import {
   saveTemplateSchema,
   templateRolesSchema,
@@ -89,6 +92,7 @@ async function assertRoomForTemplate(
 }
 
 type TemplateRow = {
+  revision: number;
   createdAt: number;
   fields: unknown;
   id: string;
@@ -129,6 +133,7 @@ export type DraftFromTemplate = {
 };
 
 const TEMPLATE_COLUMNS = `
+  updated_at AS revision,
   id,
   name,
   page_count AS "pageCount",
@@ -254,7 +259,8 @@ export function describeUnsendableTemplate(
     return UNUSABLE_TEMPLATE_MESSAGE;
   }
 
-  if (parsed.data.some(field => field.prefillKey)) return "This template has sender variables. Use template to fill them individually; CSV bulk sending does not yet support sender variables.";
+  if (parsed.data.some((field) => field.prefillKey))
+    return "This template has sender variables. Use template to fill them individually; CSV bulk sending does not yet support sender variables.";
 
   if (parsed.data.length === 0) {
     return "Add signers and place fields before sending this envelope.";
@@ -510,6 +516,7 @@ export async function saveEnvelopeAsTemplate(
       return roleId
         ? [
             {
+              textStyle: field.textStyle,
               dateFormat: field.dateFormat,
               groupId: field.groupId,
               height: field.height,
@@ -554,6 +561,28 @@ export async function saveEnvelopeAsTemplate(
     throw error;
   }
 
+  return storeTemplate(
+    userId,
+    parsedInput.name,
+    document,
+    envelope.pageCount,
+    roles,
+    fields,
+    database,
+    storageService,
+  );
+}
+
+async function storeTemplate(
+  userId: string,
+  name: string,
+  document: { body: Uint8Array; fileName: string },
+  pageCount: number,
+  roles: TemplateRole[],
+  fields: FieldPlacement[],
+  database: DbPool,
+  storageService: StorageService,
+) {
   const templateId = randomUUID();
   const sourcePdfKey = buildTemplatePdfKey({ templateId, userId });
   const now = Math.floor(Date.now() / 1000);
@@ -592,11 +621,11 @@ export async function saveEnvelopeAsTemplate(
         [
           templateId,
           userId,
-          parsedInput.name,
+          name,
           sourcePdfKey,
           document.fileName,
           document.body.length,
-          envelope.pageCount,
+          pageCount,
           JSON.stringify(roles),
           JSON.stringify(fields),
           now,
@@ -609,7 +638,7 @@ export async function saveEnvelopeAsTemplate(
     throw error;
   }
 
-  return { id: templateId, name: parsedInput.name };
+  return { id: templateId, name: name };
 }
 
 /**
@@ -732,7 +761,7 @@ export async function createDraftFromTemplate(
     envelopeId,
     // Everything is already in place, so the sender lands where they can
     // check it and send. The earlier steps are one click back.
-    redirectPath: `/envelopes/${envelopeId}/${fields.data.some(field => field.prefillKey) ? "prepare" : "review"}`,
+    redirectPath: `/envelopes/${envelopeId}/${describeUnsendableTemplate(roles.data, fields.data) ? "prepare" : "review"}`,
   };
 }
 
@@ -781,4 +810,101 @@ export async function deleteTemplate(
     templateId,
     userId,
   ]);
+}
+
+export async function getTemplateDesign(
+  userId: string,
+  id: string,
+  database: DbExecutor = getDb(),
+) {
+  const row = await getTemplateRow(userId, id, database);
+  if (!row) return null;
+  return {
+    id,
+    revision: row.revision,
+    name: row.name,
+    roles: templateRolesSchema.parse(row.roles),
+    fields: fieldPlacementListSchema.parse(row.fields),
+  };
+}
+
+export async function readTemplatePdf(
+  userId: string,
+  id: string,
+  {
+    database = getDb(),
+    storageService = createStorageService(),
+  }: TemplateOptions = {},
+) {
+  const row = await getTemplateRow(userId, id, database);
+  if (!row) return null;
+  return (await storageService.getObject(row.sourcePdfKey)).body;
+}
+
+// A template has roles only. Strip editor IDs so every new envelope gets
+// its own field IDs. Only the template designer may set reusable defaults.
+export async function saveTemplateDesign(
+  userId: string,
+  input: { name: string; roles: unknown; fields: unknown },
+  source:
+    | { id: string; revision: number }
+    | { body: Uint8Array; filename: string; contentType: string },
+  {
+    database = getDb(),
+    storageService = createStorageService(),
+  }: TemplateOptions = {},
+) {
+  const { name } = saveTemplateSchema.parse({ name: input.name });
+  const roles = templateRolesSchema.parse(input.roles);
+  const fields = fieldPlacementListSchema.parse(input.fields).map((field) => {
+    delete field.id;
+    delete field.envelopeId;
+    return field;
+  });
+  const signers = new Set(
+    roles.filter((role) => role.kind !== "approver").map((role) => role.id),
+  );
+  if (!signers.size || fields.some((field) => !signers.has(field.signerId)))
+    throw new TemplateError("Assign each field to a signer role.", 400);
+  const checkPages = (count: number) => {
+    if (fields.some((field) => field.page > count))
+      throw new TemplateError("A field points to a missing page.", 400);
+  };
+  if ("id" in source) {
+    const row = await getTemplateRow(userId, source.id, database);
+    if (!row) throw new TemplateError("Template not found.", 404);
+    checkPages(row.pageCount);
+    const result = await database.query(
+      `UPDATE templates SET name=$3,roles=$4::jsonb,fields=$5::jsonb,
+      updated_at=GREATEST(updated_at+1,$6) WHERE id=$1 AND user_id=$2 AND updated_at=$7`,
+      [
+        source.id,
+        userId,
+        name,
+        JSON.stringify(roles),
+        JSON.stringify(fields),
+        Math.floor(Date.now() / 1000),
+        source.revision,
+      ],
+    );
+    if (!result.rowCount)
+      throw new TemplateError(
+        "This template has changed. Reopen it before saving.",
+        409,
+      );
+    return { id: source.id, name };
+  }
+  await assertRoomForTemplate(userId, database);
+  const pdf = await importPdfDocument(source);
+  checkPages(pdf.pageCount);
+  return storeTemplate(
+    userId,
+    name,
+    { body: source.body, fileName: pdf.filename },
+    pdf.pageCount,
+    roles,
+    fields,
+    database,
+    storageService,
+  );
 }
