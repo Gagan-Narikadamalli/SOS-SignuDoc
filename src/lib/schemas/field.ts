@@ -1,3 +1,4 @@
+import { documentFonts } from "../document-fonts.ts";
 import { z } from "zod";
 
 import {
@@ -51,10 +52,20 @@ const MAX_DRAWN_SIGNATURE_DATA_URL_LENGTH =
   Math.ceil(MAX_DRAWN_SIGNATURE_BYTES / 3) * 4;
 
 export const fieldTextStyleSchema = z.object({
-  font: z.enum(["Helvetica", "Times", "Courier"]),
+  font: z.enum(documentFonts),
   size: z.number().int().min(6).max(72),
   bold: z.boolean(),
   italic: z.boolean(),
+  underline: z.boolean().optional(),
+  strike: z.boolean().optional(),
+  color: z
+    .string()
+    .regex(/^#[a-fA-F0-9]{6}$/)
+    .optional(),
+  highlight: z
+    .string()
+    .regex(/^#[a-fA-F0-9]{6}$/)
+    .optional(),
   align: z.enum(["left", "center", "right"]),
 });
 export type FieldTextStyle = z.infer<typeof fieldTextStyleSchema>;

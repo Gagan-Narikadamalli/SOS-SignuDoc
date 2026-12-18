@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useRef,
+  type ReactNode,
+} from "react";
 import Editor, {
   type IRangeStyle,
   type IRange,
@@ -9,6 +15,7 @@ import Editor, {
   EditorMode,
   EditorZone,
   PaperDirection,
+  LocationPosition,
   TitleLevel,
   ListType,
   ListStyle,
@@ -43,6 +50,8 @@ import {
   Link2,
 } from "lucide-react";
 import { MAX_UPLOAD_SIZE_BYTES, MAX_PDF_PAGES } from "@/lib/types/domain";
+import { FontPicker } from "@/components/ui/font-picker";
+import { bundledFonts, bundledFamily } from "@/lib/document-fonts";
 import styles from "./word-processor.module.css";
 
 type Props = {
@@ -52,19 +61,25 @@ type Props = {
   cancel: () => void;
   done: (file: File, source: string, title: string, pages: number) => void;
 };
-const fonts = [
-  "Arial",
-  "Times New Roman",
-  "Georgia",
-  "Verdana",
-  "Tahoma",
-  "Trebuchet MS",
-  "Courier New",
-  "Calibri",
-  "Cambria",
-  "Garamond",
-  "Helvetica",
-];
+async function loadFamily(name: string) {
+  if (!bundledFonts.some((f) => f === name)) return;
+  await Promise.all(
+    ["400", "700", "italic 400", "italic 700"].map(async (variant) => {
+      const faces = await document.fonts.load(variant + ' 16px "' + name + '"');
+      if (!faces.length)
+        throw Error("The selected font could not be loaded. Try again.");
+    }),
+  );
+}
+async function loadUsedFonts(source: string) {
+  const names = new Set<string>();
+  JSON.parse(source, (key, value: unknown) => {
+    if ((key === "font" || key === "defaultFont") && typeof value === "string")
+      names.add(value);
+    return value;
+  });
+  await Promise.all([...names].map(loadFamily));
+}
 const sizes = [
   6, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48,
   54, 60, 72,
@@ -123,6 +138,7 @@ async function makeDocument(editor: Editor) {
     throw Error(
       "The editable document exceeds 3 MB. Reduce large images or upload a PDF.",
     );
+  await loadUsedFonts(source);
   await document.fonts.ready;
   const zoom = options.scale ?? 1;
   c.executePageScale(1);
@@ -168,7 +184,9 @@ export default function WordProcessor({
   const [name, setName] = useState(title);
   const [tab, setTab] = useState("Home");
   const [style, setStyle] = useState<IRangeStyle>();
-  const [busy, setBusy] = useState(upload ? "Importing Word document…" : "");
+  const [busy, setBusy] = useState(
+    upload ? "Importing Word document…" : "Opening document…",
+  );
   const [error, setError] = useState("");
   const [page, setPage] = useState(1),
     [pages, setPages] = useState(1);
@@ -184,6 +202,18 @@ export default function WordProcessor({
   const lastRange = useRef<IRange | undefined>(undefined);
   // Layout changes can clear the canvas selection while a ribbon control
   // has focus. Restore the insertion point before inserting or formatting.
+  // The canvas schedules its own focus with setTimeout. Hand the keyboard
+  // back immediately, before the first character after a ribbon change.
+  function resumeTyping() {
+    container.current
+      ?.querySelector<HTMLTextAreaElement>("textarea.ce-inputarea")
+      ?.focus({ preventScroll: true });
+  }
+  // The editor is inert while importing or loading a font. Its own focus
+  // request can arrive before React removes inert, especially on a cache hit.
+  useLayoutEffect(() => {
+    if (!busy && editor) resumeTyping();
+  }, [busy, editor]);
   function rememberPosition() {
     const range = editor?.command.getRange();
     if (range && range.startIndex >= 0) lastRange.current = range;
@@ -211,7 +241,7 @@ export default function WordProcessor({
         width: 816,
         height: 1056,
         margins: [96, 96, 96, 96],
-        defaultFont: "Arial",
+        defaultFont: saved ? "Arial" : "Arimo",
         defaultSize: 16,
         pageNumber: { disabled: true, font: "Arial", size: 14 },
         ...(saved ? layout(saved.options) : {}),
@@ -275,10 +305,17 @@ export default function WordProcessor({
           }
         }
         if (disposed) return;
+        if (!initial) await loadFamily("Arimo");
+        if (disposed) return;
+        if (upload || initial) {
+          await loadUsedFonts(JSON.stringify(c.getValue().data));
+          if (disposed) return;
+          c.executeForceUpdate();
+        }
         stats();
         setEditor(instance);
         setBusy("");
-        c.executeFocus();
+        c.executeFocus({ position: LocationPosition.BEFORE });
       } catch {
         if (!disposed) {
           setError(
@@ -359,6 +396,7 @@ export default function WordProcessor({
         onClick={() => {
           restorePosition();
           action();
+          if (tab === "Home") resumeTyping();
         }}
       >
         {icon ?? label}
@@ -367,7 +405,7 @@ export default function WordProcessor({
   }
   const divider = <span className={styles.divider} />;
   const pt = Math.round((style?.size ?? 16) * 0.75);
-  const font = style?.font || "Arial";
+  const font = style?.font || c?.getOptions().defaultFont || "Arial";
   return (
     <main className={styles.writer}>
       <header editor-component="menu" className={styles.top}>
@@ -462,23 +500,27 @@ export default function WordProcessor({
                     </option>
                   ))}
                 </select>
-                <select
-                  aria-label="Font family"
+                <FontPicker
+                  writer
                   value={font}
-                  onChange={(e) => c.executeFont(e.target.value)}
-                >
-                  {[...new Set([font, ...fonts])].map((v) => (
-                    <option key={v} style={{ fontFamily: v }}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(name) => {
+                    const family = bundledFamily(name) ?? name;
+                    void run("Loading font…", async () => {
+                      await loadFamily(family);
+                      restorePosition();
+                      c.executeFont(family);
+                      resumeTyping();
+                    });
+                  }}
+                />
                 <select
                   aria-label="Font size in points"
                   value={pt}
-                  onChange={(e) =>
-                    c.executeSize(Math.round((Number(e.target.value) * 4) / 3))
-                  }
+                  onChange={(e) => {
+                    restorePosition();
+                    c.executeSize(Math.round((Number(e.target.value) * 4) / 3));
+                    resumeTyping();
+                  }}
                 >
                   {[...new Set([...sizes, pt])]
                     .sort((a, b) => a - b)

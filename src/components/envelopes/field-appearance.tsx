@@ -1,5 +1,15 @@
+import { FontPicker } from "@/components/ui/font-picker";
+import { documentFontCss } from "@/lib/document-fonts";
 import { useRef, useLayoutEffect, type CSSProperties } from "react";
-import { AlignLeft, AlignCenter, AlignRight, Bold, Italic } from "lucide-react";
+import {
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Bold,
+  Italic,
+  Underline,
+  Strikethrough,
+} from "lucide-react";
 import type { FieldPlacement, FieldTextStyle } from "@/lib/schemas/field";
 
 type PageSize = { widthPt: number; heightPt: number };
@@ -18,11 +28,13 @@ export function fontCss(
   pageWidth: number,
 ): CSSProperties {
   return {
-    fontFamily: {
-      Helvetica: "Arial, Helvetica, sans-serif",
-      Times: "'Times New Roman', Times, serif",
-      Courier: "'Courier New', Courier, monospace",
-    }[style.font],
+    fontFamily: documentFontCss(style.font),
+    color: style.color,
+    backgroundColor: style.highlight,
+    textDecoration:
+      [style.underline ? "underline" : "", style.strike ? "line-through" : ""]
+        .join(" ")
+        .trim() || "none",
     fontWeight: style.bold ? 700 : 400,
     fontStyle: style.italic ? "italic" : "normal",
     fontSize: (style.size / pageWidth) * 100 + "cqw",
@@ -74,16 +86,20 @@ export function BoxText({
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(box);
-    return () => observer.disconnect();
+    document.fonts?.addEventListener("loadingdone", fit);
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener("loadingdone", fit);
+    };
   }, [text, style, pageWidth]);
   return (
     <span
       ref={boxRef}
-      style={fontCss(style, pageWidth)}
+      style={{ ...fontCss(style, pageWidth), backgroundColor: undefined }}
       className="pointer-events-none flex size-full items-center overflow-hidden px-[2px] text-[#1f1f1f]"
     >
       <span className="w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
-        {text}
+        <span style={{ backgroundColor: style.highlight }}>{text}</span>
       </span>
     </span>
   );
@@ -110,20 +126,13 @@ export function FieldAppearance({
       {textual && (
         <>
           <div className="grid grid-cols-[minmax(0,1fr)_4.75rem] gap-2">
-            <label className="text-xs font-semibold">
-              Font
-              <select
-                className="field-input mt-1"
+            <div className="min-w-0 space-y-1">
+              <div className="text-xs font-semibold">Font</div>
+              <FontPicker
                 value={style.font}
-                onChange={(e) =>
-                  patch({ font: e.target.value as FieldTextStyle["font"] })
-                }
-              >
-                <option>Helvetica</option>
-                <option>Times</option>
-                <option>Courier</option>
-              </select>
-            </label>
+                onChange={(font) => patch({ font })}
+              />
+            </div>
             <label className="text-xs font-semibold">
               Size (pt)
               <input
@@ -151,38 +160,74 @@ export function FieldAppearance({
             </label>
           </div>
           <div className="segmented flex">
-            {(["bold", "italic", "left", "center", "right"] as const).map(
-              (action) => {
-                const Icon = {
-                  bold: Bold,
-                  italic: Italic,
-                  left: AlignLeft,
-                  center: AlignCenter,
-                  right: AlignRight,
-                }[action];
-                const toggle = action === "bold" || action === "italic";
-                return (
-                  <button
-                    type="button"
-                    key={action}
-                    title={action}
-                    aria-label={action}
-                    aria-pressed={
-                      toggle ? style[action] : style.align === action
-                    }
-                    className="segmented-item flex flex-1 justify-center"
-                    onClick={() =>
-                      patch(
-                        toggle
-                          ? { [action]: !style[action] }
-                          : { align: action },
-                      )
-                    }
-                  >
-                    <Icon className="size-4" />
-                  </button>
-                );
-              },
+            {(
+              [
+                "bold",
+                "italic",
+                "underline",
+                "strike",
+                "left",
+                "center",
+                "right",
+              ] as const
+            ).map((action) => {
+              const Icon = {
+                bold: Bold,
+                italic: Italic,
+                underline: Underline,
+                strike: Strikethrough,
+                left: AlignLeft,
+                center: AlignCenter,
+                right: AlignRight,
+              }[action];
+              const toggle =
+                action !== "left" && action !== "center" && action !== "right";
+              return (
+                <button
+                  type="button"
+                  key={action}
+                  title={action}
+                  aria-label={action}
+                  aria-pressed={toggle ? style[action] : style.align === action}
+                  className="segmented-item flex min-w-0 flex-1 justify-center px-1!"
+                  onClick={() =>
+                    patch(
+                      toggle ? { [action]: !style[action] } : { align: action },
+                    )
+                  }
+                >
+                  <Icon className="size-4" />
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+            <label className="flex items-center gap-1">
+              Text color
+              <input
+                className="size-6"
+                type="color"
+                value={style.color ?? "#1f1f1f"}
+                onChange={(e) => patch({ color: e.target.value })}
+              />
+            </label>
+            <label className="flex items-center gap-1">
+              Highlight
+              <input
+                className="size-6"
+                type="color"
+                value={style.highlight ?? "#ffffff"}
+                onChange={(e) => patch({ highlight: e.target.value })}
+              />
+            </label>
+            {style.highlight && (
+              <button
+                className="underline"
+                type="button"
+                onClick={() => patch({ highlight: undefined })}
+              >
+                Clear highlight
+              </button>
             )}
           </div>
           <p className="text-xs text-(--secondary)">

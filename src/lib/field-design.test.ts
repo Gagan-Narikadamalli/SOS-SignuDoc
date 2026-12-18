@@ -49,3 +49,43 @@ test("placement numbers compact per type across pages without reassigning answer
   assert.equal(changed[2]?.prefillValue, "100");
   assert.equal(changed[4]?.prefillValue, "100");
 });
+
+import { alignFields, copyField } from "./field-operations.ts";
+test("field copies keep linked values, get their own IDs and stay inside the destination page", () => {
+  const source = {
+    id: "1",
+    page: 1,
+    signerId: "a",
+    prefillKey: "Name",
+    prefillValue: "Fran",
+    width: 0.3,
+    height: 0.1,
+    x: 0.25,
+    y: 0.9,
+    type: "text" as const,
+    required: false,
+  };
+  const next = copyField(source, 2, "2");
+  assert.deepEqual(next, { ...source, id: "2", page: 2 });
+  const below = copyField(source, 1, "3");
+  assert.ok(below.y < source.y && below.y >= 0);
+  assert.throws(() =>
+    copyField({ ...source, type: "radio", groupId: "g" }, 2, "4"),
+  );
+  const batch = alignFields(
+    [source, next, { ...below, x: 0.8, width: 0.2 }],
+    source,
+    ["2", "3"],
+    "Left",
+  );
+  assert.equal(batch[2]?.x, source.x);
+  assert.equal(batch[1], next);
+  const matched = alignFields(
+    [{ ...below, x: 0.8, width: 0.2 }],
+    source,
+    ["3"],
+    "Match size",
+  );
+  assert.equal(matched[0]?.x, 0.7);
+  assert.equal(matched[0]?.width, 0.3);
+});

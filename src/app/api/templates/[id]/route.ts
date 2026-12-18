@@ -7,6 +7,7 @@ import { getClientIpAddress, getRequestPathname } from "@/lib/security/request";
 import { z } from "zod";
 import {
   deleteTemplate,
+  duplicateTemplate,
   saveTemplateDesign,
   readTemplatePdf,
   TemplateError,
@@ -99,6 +100,33 @@ export async function PUT(request: Request, context: TemplateRouteContext) {
     if (error instanceof z.ZodError)
       return NextResponse.json(
         { error: error.issues[0]?.message },
+        { status: 400 },
+      );
+    throw error;
+  }
+}
+
+export async function POST(request: Request, context: TemplateRouteContext) {
+  const session = await requireVerifiedSenderSession(request);
+  if (session instanceof Response) return session;
+  const { id } = await context.params;
+  try {
+    const { name } = z
+      .object({ name: z.string() })
+      .parse(await request.json().catch(() => null));
+    return NextResponse.json(
+      await duplicateTemplate(session.user.id, id, name),
+      { status: 201 },
+    );
+  } catch (error) {
+    if (error instanceof TemplateError)
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.statusCode },
+      );
+    if (error instanceof z.ZodError)
+      return NextResponse.json(
+        { error: "Enter a template name of up to 160 characters." },
         { status: 400 },
       );
     throw error;

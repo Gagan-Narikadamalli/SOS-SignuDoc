@@ -11,18 +11,27 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { bundledFonts, fontFile } from "../src/lib/document-fonts.ts";
 
 const projectRoot = process.cwd();
 const nextDir = path.resolve(process.argv[2] ?? ".next");
 
 // The signing page and two signing API routes that reach the PDF code.
 const ROUTES = [
+  "api/templates/preview/route.js.nft.json",
   "sign/[token]/page.js.nft.json",
   "api/signing/[token]/submit/route.js.nft.json",
   "api/signing/[token]/provider/start/route.js.nft.json",
 ];
 
 const REQUIRED = [
+  ...bundledFonts.flatMap((family) =>
+    [false, true].flatMap((bold) =>
+      [false, true].map(
+        (italic) => "public/document-fonts/" + fontFile(family, bold, italic),
+      ),
+    ),
+  ),
   "src/assets/fonts/NotoSans-Regular.ttf",
   "src/assets/fonts/NotoSans-Bold.ttf",
   "src/assets/fonts/NotoSansCJKjp-Regular.ttf",

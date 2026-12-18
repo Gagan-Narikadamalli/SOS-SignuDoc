@@ -969,3 +969,36 @@ export async function saveTemplateDesign(
     input.documentSource,
   );
 }
+
+// Read the editable source, storage key and field layout at one revision.
+// Each copy owns a new object so editing or deleting one cannot affect another.
+export async function duplicateTemplate(
+  userId: string,
+  id: string,
+  name: string,
+  {
+    database = getDb(),
+    storageService = createStorageService(),
+  }: TemplateOptions = {},
+) {
+  const input = saveTemplateSchema.parse({ name });
+  const row = await queryOne<TemplateRow & { documentSource: string | null }>(
+    database,
+    `SELECT ${TEMPLATE_COLUMNS}, document_source AS "documentSource" FROM templates WHERE id=$1 AND user_id=$2`,
+    [id, userId],
+  );
+  if (!row) throw new TemplateError("Template not found.", 404);
+  await assertRoomForTemplate(userId, database);
+  const { body } = await storageService.getObject(row.sourcePdfKey);
+  return storeTemplate(
+    userId,
+    input.name,
+    { body, fileName: row.sourcePdfFilename },
+    row.pageCount,
+    templateRolesSchema.parse(row.roles),
+    fieldPlacementListSchema.parse(row.fields),
+    database,
+    storageService,
+    row.documentSource ?? undefined,
+  );
+}

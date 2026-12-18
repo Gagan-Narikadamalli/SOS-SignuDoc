@@ -33,6 +33,47 @@ export function TemplatesShell({
   templates = [],
 }: TemplatesShellProps) {
   const router = useRouter();
+  const [filter, setFilter] = useState("");
+  const [copying, setCopying] = useState<string>();
+  const [copyError, setCopyError] = useState("");
+  const shown = templates.filter((t) =>
+    [t.name, ...t.roleNames].some((value) =>
+      value.toLowerCase().includes(filter.trim().toLowerCase()),
+    ),
+  );
+  async function copyTemplate(template: TemplateListItem) {
+    const name = window
+      .prompt(
+        "Name the new template. It will have its own document, roles and fields.",
+        ("Copy of " + template.name).slice(0, 160),
+      )
+      ?.trim();
+    if (!name || copying) return;
+    setCopying(template.id);
+    setCopyError("");
+    try {
+      const response = await fetch("/api/templates/" + template.id, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.id) {
+        setCopyError(data.error ?? "Could not copy this template.");
+        return;
+      }
+      setFilter("");
+      router.push("/templates/" + data.id + "/edit");
+      router.refresh();
+    } catch {
+      setCopyError(
+        "Could not copy this template. Check the template list before retrying.",
+      );
+    } finally {
+      setCopying(undefined);
+    }
+  }
+
   const [pendingDelete, setPendingDelete] = useState<TemplateListItem | null>(
     null,
   );
@@ -107,6 +148,24 @@ export function TemplatesShell({
         }
       />
 
+      {templates.length > 0 && (
+        <input
+          className="field-input max-w-md"
+          aria-label="Search templates"
+          type="search"
+          placeholder="Search by template or role"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      )}
+      {copyError && (
+        <p role="alert" className="notice notice-danger">
+          {copyError}
+        </p>
+      )}
+      {templates.length > 0 && !shown.length && (
+        <p role="status">No matching templates.</p>
+      )}
       {templates.length === 0 ? (
         <section
           className="panel px-6 py-14 sm:py-16"
@@ -122,8 +181,9 @@ export function TemplatesShell({
                 No templates yet
               </h2>
               <p className="text-[0.9375rem] leading-6 text-(--secondary)">
-                Choose Create template to upload a PDF and place fields. You can
-                also save any prepared document as a template.
+                Choose Create template to write a document or upload a PDF or
+                Word file and place fields. You can also save any prepared
+                document as a template.
               </p>
             </div>
             <ShellButton href="/dashboard">Go to documents</ShellButton>
@@ -136,7 +196,7 @@ export function TemplatesShell({
           data-animate-delay="1"
         >
           <ul className="space-y-3">
-            {templates.map((template) => (
+            {shown.map((template) => (
               <li
                 className="well flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between sm:p-5"
                 key={template.id}
@@ -188,6 +248,14 @@ export function TemplatesShell({
                   >
                     Edit
                   </Link>
+                  <button
+                    type="button"
+                    className="btn-quiet min-h-11 px-3"
+                    disabled={!!copying}
+                    onClick={() => void copyTemplate(template)}
+                  >
+                    {copying === template.id ? "Copying…" : "Duplicate"}
+                  </button>
                   <button
                     aria-label={`Delete the template ${template.name}`}
                     className="btn-quiet btn-quiet-danger min-h-11 px-4"

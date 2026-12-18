@@ -63,3 +63,11 @@ replace the licenses for redistributed third-party files.
 
 - Include this file and the referenced license texts in release archives and other redistributions of the repository contents.
 - If additional third-party assets are vendored into the repository later, add them here alongside their license texts.
+
+## Document font families
+
+The document editor and PDF renderer use TrueType fonts from the
+`@expo-google-fonts` packages pinned in package-lock.json. For each family,
+the original copyright and font license are distributed alongside the fonts
+at `/document-fonts/<family-slug>-license.txt`. The mapping from desktop
+names to alternative families is listed in src/lib/document-fonts.ts.

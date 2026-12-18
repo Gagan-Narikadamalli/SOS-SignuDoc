@@ -28,6 +28,7 @@ import {
 import {
   createDraftFromTemplate,
   deleteTemplate,
+  duplicateTemplate,
   getUseTemplateDataForUser,
   getTemplateDesign,
   saveTemplateDesign,
@@ -951,4 +952,49 @@ test("changing roles keeps author text and document replacement checks ownership
     Buffer.from(newFile.body),
   );
   assert.equal((await listTemplatesForUser(owner, database)).length, 1);
+});
+
+test("duplicating a template keeps the editable document and styled fields independent and private", async () => {
+  const owner = await createUser(),
+    other = await createUser();
+  const options = { database, storageService };
+  const textStyle = {
+    font: "Inter",
+    size: 14,
+    bold: true,
+    italic: true,
+    align: "left",
+    color: "#321054",
+    underline: true,
+    highlight: "#ffeeaa",
+  };
+  const design = {
+    name: "Offer",
+    roles: [{ id: "staff", name: "Staff" }],
+    documentSource: JSON.stringify({ data: { main: [{ value: "Offer" }] } }),
+    fields: [
+      field("staff", "text", 0.2, { textStyle }),
+      field("staff", "signature", 0.5),
+    ],
+  };
+  const source = await saveTemplateDesign(
+    owner,
+    design,
+    { body: sourcePdf, filename: "offer.pdf", contentType: "application/pdf" },
+    options,
+  );
+  await assert.rejects(duplicateTemplate(other, source.id, "Copy", options), {
+    statusCode: 404,
+  });
+  const copy = await duplicateTemplate(owner, source.id, "Copy", options);
+  assert.notEqual(copy.id, source.id);
+  await deleteTemplate(owner, source.id, options);
+  const saved = await getTemplateDesign(owner, copy.id, database);
+  assert.equal(saved?.documentSource, design.documentSource);
+  assert.deepEqual(saved?.fields[0]?.textStyle, textStyle);
+  assert.equal(saved?.name, "Copy");
+  assert.deepEqual(
+    Buffer.from((await readTemplatePdf(owner, copy.id, options))!),
+    Buffer.from(sourcePdf),
+  );
 });

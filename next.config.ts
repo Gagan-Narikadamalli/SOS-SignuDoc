@@ -1,3 +1,4 @@
+import { prepareFonts } from "./scripts/prepare-fonts.ts";
 import { readFileSync } from "node:fs";
 
 import type { NextConfig } from "next";
@@ -37,9 +38,17 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/**": [
       "./src/assets/fonts/*.ttf",
+      "./public/document-fonts/*.ttf",
       "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm",
     ],
   },
 };
 
-export default nextConfig;
+export default function config(phase: string) {
+  if (
+    phase === "phase-production-build" ||
+    phase === "phase-development-server"
+  )
+    prepareFonts();
+  return nextConfig;
+}

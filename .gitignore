@@ -27,3 +27,4 @@ playwright-report/
 # Claude Code
 .claude/
 
+/public/document-fonts/

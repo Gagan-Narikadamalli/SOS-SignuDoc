@@ -520,6 +520,8 @@ export function measureFieldTextFit(
 ): { fits: true } | { fits: false; maxCharacters: number } {
   const text = value.trim();
   const box = getTextFieldBox(normalizedRectToPdfRect(field, page));
+  if (field.textStyle)
+    box.preferredSize = Math.min(box.maxHeight, field.textStyle.size);
   const fitsText = (candidate: string) =>
     layoutFieldText(
       font,
@@ -584,7 +586,7 @@ export async function findTypedValueTooLongForField(
 
   for (const entry of measurable) {
     const fit = measureFieldTextFit(
-      fieldTextFace(document, faces.regular, entry.field.textStyle),
+      await fieldTextFace(document, faces.regular, entry.field.textStyle),
       entry.field,
       entry.pageSize,
       entry.value,
@@ -767,6 +769,11 @@ export async function stampFieldValue(
   );
 }
 
+function fieldColor(hex: string) {
+  const channel = (n: number) => Number.parseInt(hex.slice(n, n + 2), 16) / 255;
+  return rgb(channel(1), channel(3), channel(5));
+}
+
 async function drawFieldValue(
   field: FieldRecord,
   page: PDFPage,
@@ -854,7 +861,7 @@ async function drawFieldValue(
       // Signing refuses a typed value that would only fit below a readable
       // size, but a dropdown choice, or a value accepted earlier, is still
       // drawn whole, never cut off.
-      const font = fieldTextFace(
+      const font = await fieldTextFace(
         pdfDocument,
         fonts.auditRegular,
         field.textStyle,
@@ -912,19 +919,41 @@ async function drawFieldValue(
       layout.lines.forEach((line, index) => {
         const lineWidth = font.widthOfTextAtSize(line, size);
 
-        font.drawText(page, line, {
-          color: rgb(0.12, 0.12, 0.12),
-          size,
-          x:
-            align === "right"
-              ? rect.xPt +
-                Math.max(box.padding, rect.widthPt - lineWidth - box.padding)
-              : align === "center"
-                ? rect.xPt +
-                  Math.max(box.padding, (rect.widthPt - lineWidth) / 2)
-                : rect.xPt + box.padding,
-          y: top - size * 0.8 - index * size * FIELD_TEXT_LINE_HEIGHT,
-        });
+        const x =
+          align === "right"
+            ? rect.xPt +
+              Math.max(box.padding, rect.widthPt - lineWidth - box.padding)
+            : align === "center"
+              ? rect.xPt + Math.max(box.padding, (rect.widthPt - lineWidth) / 2)
+              : rect.xPt + box.padding;
+        const y = top - size * 0.8 - index * size * FIELD_TEXT_LINE_HEIGHT;
+        const style = field.textStyle;
+        const color = style?.color
+          ? fieldColor(style.color)
+          : rgb(0.12, 0.12, 0.12);
+        if (style?.highlight && lineWidth > 0) {
+          page.drawRectangle({
+            x,
+            y: y - size * 0.2,
+            width: lineWidth,
+            height: size,
+            color: fieldColor(style.highlight),
+          });
+        }
+        font.drawText(page, line, { x, y, size, color });
+        for (const offset of [
+          style?.underline ? -0.12 : null,
+          style?.strike ? 0.29 : null,
+        ]) {
+          if (offset === null || !lineWidth) continue;
+          const at = y + size * offset;
+          page.drawLine({
+            start: { x, y: at },
+            end: { x: x + lineWidth, y: at },
+            thickness: size / 18,
+            color,
+          });
+        }
       });
 
       return;

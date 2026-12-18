@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { bundledFamily, fontFile } from "../document-fonts.ts";
 import type { FieldTextStyle } from "../schemas/field.ts";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFHexString, StandardFonts } from "pdf-lib";
@@ -744,6 +745,35 @@ export async function embedTextFaces(
     ? await embed(signature, { whole: true })
     : null;
 
+  const regularFace = new TextFace([regularFont, ...fallbacks]);
+  // Fontkit reads past the glyf table when a subset ends in a blank
+  // space glyph. Keep an outlined glyph after space in Inter (Ð) and
+  // Work Sans, Raleway and Playfair (euro).
+  codePoints.add(0x00d0);
+  codePoints.add(0x20ac);
+  // Keep the subsetter and cache scoped to this PDF and its known glyphs.
+  const cache = new Map<string, Promise<TextFace>>();
+  loadStyled.set(regularFace, (file) => {
+    let face = cache.get(file);
+    if (!face) {
+      face = (async () => {
+        const bytes = new Uint8Array(
+          await fs.readFile(
+            path.join(process.cwd(), "public", "document-fonts", file),
+          ),
+        );
+        const loaded = {
+          bytes,
+          characters: new Set(fontkit.create(bytes).characterSet),
+        };
+        const primary =
+          (await embed(loaded)) ?? (await embed(loaded, { whole: true }))!;
+        return new TextFace([primary, regularFont, ...fallbacks]);
+      })();
+      cache.set(file, face);
+    }
+    return face;
+  });
   return {
     bold: new TextFace([
       boldFont,
@@ -751,7 +781,7 @@ export async function embedTextFaces(
       ...(thaiBoldFont ? [thaiBoldFont] : []),
       ...fallbacks,
     ]),
-    regular: new TextFace([regularFont, ...fallbacks]),
+    regular: regularFace,
     signature: new TextFace([
       ...(signatureFont ? [signatureFont] : []),
       regularFont,
@@ -763,12 +793,19 @@ export async function embedTextFaces(
 // Standard PDF faces for styled fields, keeping the existing Unicode fonts
 // for characters outside WinAnsi. Embed each variant once per document.
 const standardFaces = new WeakMap<PDFDocument, Map<StandardFonts, PDFFont>>();
-export function fieldTextFace(
+const loadStyled = new WeakMap<TextFace, (file: string) => Promise<TextFace>>();
+export async function fieldTextFace(
   document: PDFDocument,
   fallback: TextFace,
   style?: FieldTextStyle,
 ) {
   if (!style) return fallback;
+  const family = bundledFamily(style.font);
+  if (family) {
+    const load = loadStyled.get(fallback);
+    if (!load) throw new Error("Document font context is missing.");
+    return load(fontFile(family, style.bold, style.italic));
+  }
   const variants = {
     Helvetica: [
       StandardFonts.Helvetica,
@@ -790,7 +827,9 @@ export function fieldTextFace(
     ],
   };
   const variant =
-    variants[style.font][Number(style.bold) + 2 * Number(style.italic)]!;
+    variants[style.font as keyof typeof variants][
+      Number(style.bold) + 2 * Number(style.italic)
+    ]!;
   const cache =
     standardFaces.get(document) ?? new Map<StandardFonts, PDFFont>();
   standardFaces.set(document, cache);

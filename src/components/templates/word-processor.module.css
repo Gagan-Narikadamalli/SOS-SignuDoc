@@ -199,3 +199,9 @@
   height: 16px;
   margin-top: -2px;
 }
+
+.tools:has(input[aria-label="Find a font"]) {
+  overflow: visible;
+  position: relative;
+  z-index: 2;
+}

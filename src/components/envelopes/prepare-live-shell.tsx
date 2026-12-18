@@ -5,6 +5,7 @@ import {
   renumberPrefills,
   nextPrefill,
 } from "@/lib/field-design";
+import { copyField, alignFields, operations } from "@/lib/field-operations";
 import { FieldAppearance, initialStyle } from "./field-appearance";
 import { PreviewLayer } from "./preview-layer";
 import {
@@ -615,9 +616,55 @@ function PrepareLiveShellContent({
   const [selectedSignerId, setSelectedSignerId] = useState(
     signers[0]?.id ?? "",
   );
-  const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
+  const [selectedFieldId, selectField] = useState<string | null>(null);
+  function setSelectedFieldId(value: SetStateAction<string | null>) {
+    selectField(value);
+    setMore([]);
+  }
   const [armedTool, setArmedTool] = useState<FieldToolId | null>(null);
-  const [fields, setFields] = useState<PrepareField[]>(initialFields);
+  const [history, setHistory] = useState({
+    fields: initialFields as PrepareField[],
+    past: [] as PrepareField[][],
+    future: [] as PrepareField[][],
+    dragging: false,
+  });
+  const { fields } = history;
+  const [more, setMore] = useState<string[]>([]);
+
+  const [snap, setSnap] = useState(false);
+  const [clipboardId, setClipboardId] = useState<string>();
+  const [previewSigner, setPreviewSigner] = useState("");
+  function setFields(change: SetStateAction<PrepareField[]>) {
+    setHistory((previous) => {
+      const next =
+        typeof change === "function" ? change(previous.fields) : change;
+      if (next === previous.fields) return previous;
+      return {
+        fields: next,
+        past:
+          isFieldInteracting && previous.dragging
+            ? previous.past
+            : [...previous.past.slice(-49), previous.fields],
+        future: [],
+        dragging: isFieldInteracting,
+      };
+    });
+  }
+  function stepHistory(undo: boolean) {
+    setHistory((prev) => {
+      const target = undo ? prev.past.at(-1) : prev.future[0];
+      if (!target) return prev;
+      return {
+        fields: target,
+        past: undo ? prev.past.slice(0, -1) : [...prev.past, prev.fields],
+        future: undo ? [prev.fields, ...prev.future] : prev.future.slice(1),
+        dragging: false,
+      };
+    });
+    setSelectedFieldId(null);
+    setArmedTool(null);
+    setMore([]);
+  }
   const [isMobileToolsOpen, setIsMobileToolsOpen] = useState(false);
   const openMobileToolsRef = useRef<HTMLButtonElement>(null);
   const [saveState, setSaveState] = useState<SaveState>("saved");
@@ -685,6 +732,16 @@ function PrepareLiveShellContent({
       )
     : null;
   const canContinue = missingSignatureSigner == null && choiceProblem == null;
+  function duplicate(field: PrepareField, page: number) {
+    const copy = copyField(field, page, newLocalId());
+    setFields((current) => [...current, copy]);
+    setSelectedFieldId(copy.id);
+    setMore([]);
+    setArmedTool(null);
+    setActivePage(page);
+
+    releaseStaleFocusForCanvas(document.activeElement);
+  }
   const selectedGroupSize = selectedField
     ? fields.filter((field) => isSameChoice(selectedField, field)).length
     : 0;
@@ -884,24 +941,47 @@ function PrepareLiveShellContent({
   }, [envelopeId, isTemplate]);
 
   useEffect(() => {
-    if (preview || !selectedFieldId) {
+    if (preview) {
       return;
     }
 
     const fieldId = selectedFieldId;
+    const copied = fields.find((f) => f.id === clipboardId);
 
     function handleDeleteFieldKeydown(event: KeyboardEvent) {
+      const arrow = [
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+      ].includes(event.key);
+      const historyKey =
+        (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
+      const command = (event.ctrlKey || event.metaKey) && !event.shiftKey;
+      const paste = command && event.key.toLowerCase() === "v" && copied;
+      const copy =
+        command &&
+        event.key.toLowerCase() === "c" &&
+        selectedField &&
+        !selectedField.groupId &&
+        selectedField.type !== "radio";
+      if (!historyKey && !paste && !fieldId) return;
+      const repeat =
+        (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d";
       if (
         !shouldDeleteSelectedFieldOnKeydown({
           activeElement: document.activeElement,
           altKey: event.altKey,
-          ctrlKey: event.ctrlKey,
+          ctrlKey: event.ctrlKey && !historyKey && !repeat && !copy && !paste,
           defaultPrevented: event.defaultPrevented,
           isComposing: event.isComposing,
           isDialogOpen: isMobileToolsOpen,
           isFieldInteracting,
-          key: event.key,
-          metaKey: event.metaKey,
+          key:
+            arrow || historyKey || repeat || copy || paste
+              ? "Delete"
+              : event.key,
+          metaKey: event.metaKey && !historyKey && !repeat && !copy && !paste,
           target: event.target,
         })
       ) {
@@ -909,6 +989,42 @@ function PrepareLiveShellContent({
       }
 
       event.preventDefault();
+      if (historyKey) {
+        stepHistory(!event.shiftKey);
+        return;
+      }
+      if (paste) {
+        duplicate(paste, activePage);
+        return;
+      }
+      if (!fieldId) return;
+      if (copy) {
+        setClipboardId(fieldId);
+        return;
+      }
+      if (arrow) {
+        const amount = event.shiftKey ? 10 : 1;
+        const dx =
+          event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+        const dy =
+          event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+        moveField(
+          fieldId,
+          (dx * amount) / activePageRecord.widthPt,
+          (dy * amount) / activePageRecord.heightPt,
+          setFields,
+        );
+        return;
+      }
+      if (repeat) {
+        if (
+          selectedField &&
+          !selectedField.groupId &&
+          selectedField.type !== "radio"
+        )
+          duplicate(selectedField, activePage);
+        return;
+      }
       deleteField(fieldId, setFields, setSelectedFieldId);
     }
 
@@ -917,7 +1033,7 @@ function PrepareLiveShellContent({
     return () => {
       window.removeEventListener("keydown", handleDeleteFieldKeydown);
     };
-  }, [isFieldInteracting, isMobileToolsOpen, selectedFieldId, preview]);
+  });
 
   useEffect(() => {
     if (zoomLevel > DEFAULT_DOCUMENT_ZOOM_LEVEL) {
@@ -1006,7 +1122,7 @@ function PrepareLiveShellContent({
     const savedSignature = serializeFieldRequest(savedFields);
 
     lastSavedSignatureRef.current = savedSignature;
-    setFields(savedFields);
+    setHistory((prev) => ({ ...prev, fields: savedFields }));
     setSaveState("saved");
 
     return {
@@ -1351,6 +1467,19 @@ function PrepareLiveShellContent({
               <span>
                 Blue outlines mark sender text. Gold boxes show signer fields.
               </span>
+              <select
+                className="field-input max-w-52"
+                aria-label="Preview fields for"
+                value={previewSigner}
+                onChange={(event) => setPreviewSigner(event.target.value)}
+              >
+                <option value="">All signers</option>
+                {signers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
               <label className="flex items-center gap-2 font-semibold">
                 <input
                   type="checkbox"
@@ -1446,6 +1575,121 @@ function PrepareLiveShellContent({
                 )}
               </div>
             </div>
+            {!preview && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2 text-xs font-semibold">
+                <button
+                  type="button"
+                  className="btn-quiet disabled:opacity-40"
+                  disabled={!history.past.length}
+                  onClick={() => stepHistory(true)}
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet disabled:opacity-40"
+                  disabled={!history.future.length}
+                  onClick={() => stepHistory(false)}
+                >
+                  Redo
+                </button>
+                {selectedField &&
+                  !selectedField.groupId &&
+                  selectedField.type !== "radio" && (
+                    <>
+                      <button
+                        type="button"
+                        title="Duplicate on this page (Ctrl or ⌘ + D)"
+                        className="btn-quiet"
+                        onClick={() => duplicate(selectedField, activePage)}
+                      >
+                        Duplicate
+                      </button>
+                      {pageCount > 1 && (
+                        <select
+                          aria-label="Copy field to page"
+                          className="rounded-lg border border-slate-200 px-2 py-2"
+                          value=""
+                          onChange={(event) => {
+                            const target = Number(event.target.value);
+                            if (target) duplicate(selectedField, target);
+                          }}
+                        >
+                          <option value="">Copy to page…</option>
+                          {record.pages
+                            .filter((p) => p.pageNumber !== activePage)
+                            .map((p) => (
+                              <option key={p.pageNumber} value={p.pageNumber}>
+                                Page {p.pageNumber}
+                              </option>
+                            ))}
+                        </select>
+                      )}
+                    </>
+                  )}
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={snap}
+                    onChange={(e) => setSnap(e.target.checked)}
+                  />
+                  Snap to 6 pt
+                </label>
+                <span className="text-(--secondary)">
+                  {selectedField
+                    ? "Move with arrows · Shift for 10 pt"
+                    : "Select a field to edit it"}
+                </span>
+              </div>
+            )}
+            {!preview && selectedField && pageFields.length > 1 && (
+              <details key={selectedField.id} className="mt-2 text-xs">
+                <summary className="cursor-pointer font-bold">
+                  Align or match other fields on this page
+                </summary>
+                <div className="my-2 flex max-h-28 flex-wrap gap-3 overflow-auto">
+                  {numbered
+                    .filter(
+                      ({ field }) =>
+                        field.page === activePage &&
+                        field.id !== selectedField.id,
+                    )
+                    .map(({ field, name }) => (
+                      <label key={field.id} className="flex items-center gap-1">
+                        <input
+                          type="checkbox"
+                          checked={more.includes(field.id)}
+                          onChange={(e) =>
+                            setMore(
+                              e.target.checked
+                                ? [...more, field.id]
+                                : more.filter((id) => id !== field.id),
+                            )
+                          }
+                        />
+                        {name} {field.prefillKey || field.label || ""}
+                      </label>
+                    ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {operations.map((op) => (
+                    <button
+                      type="button"
+                      className="rounded-lg border border-slate-200 px-2 py-1 font-semibold disabled:opacity-50"
+                      key={op}
+                      disabled={!more.length}
+                      onClick={() =>
+                        setFields((current) =>
+                          alignFields(current, selectedField, more, op),
+                        )
+                      }
+                    >
+                      {op}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
           </div>
 
           {!preview && (
@@ -1568,6 +1812,20 @@ function PrepareLiveShellContent({
                       </button>
                     ) : null}
 
+                    {!preview && snap && (
+                      <div
+                        className="pointer-events-none absolute inset-0 z-1"
+                        style={{
+                          backgroundImage:
+                            "radial-gradient(#526ca555 0.7px, transparent 0.9px)",
+                          backgroundSize:
+                            600 / activePageRecord.widthPt +
+                            "% " +
+                            600 / activePageRecord.heightPt +
+                            "%",
+                        }}
+                      />
+                    )}
                     {!preview && fields.length === 0 ? (
                       <div className="absolute inset-0 z-1 flex items-center justify-center px-6">
                         <div className="max-w-[300px] rounded-[1.25rem] border-2 border-dashed border-(--border-strong) bg-white/92 px-6 py-7 text-center">
@@ -1585,7 +1843,12 @@ function PrepareLiveShellContent({
                     {preview ? (
                       <PreviewLayer
                         key={activePage}
-                        fields={pageFields}
+                        fields={pageFields.filter(
+                          (field) =>
+                            !previewSigner ||
+                            field.prefillKey ||
+                            field.signerId === previewSigner,
+                        )}
                         page={activePageRecord}
                         showGuides={showGuides}
                       />
@@ -1627,7 +1890,47 @@ function PrepareLiveShellContent({
                                     )
                                 : undefined
                             }
-                            onInteractionChange={setIsFieldInteracting}
+                            onInteractionChange={(active) => {
+                              setIsFieldInteracting(active);
+                              if (!active && snap) {
+                                setFields((prev) =>
+                                  prev.map((f) =>
+                                    f.id !== field.id
+                                      ? f
+                                      : {
+                                          ...f,
+                                          ...moveFieldRect({
+                                            rect: f,
+                                            deltaX:
+                                              (Math.round(
+                                                (f.x *
+                                                  activePageRecord.widthPt) /
+                                                  6,
+                                              ) *
+                                                6) /
+                                                activePageRecord.widthPt -
+                                              f.x,
+                                            deltaY:
+                                              (Math.round(
+                                                (f.y *
+                                                  activePageRecord.heightPt) /
+                                                  6,
+                                              ) *
+                                                6) /
+                                                activePageRecord.heightPt -
+                                              f.y,
+                                          }),
+                                        },
+                                  ),
+                                );
+                              }
+                              if (!active)
+                                setHistory((prev) =>
+                                  prev.dragging
+                                    ? { ...prev, dragging: false }
+                                    : prev,
+                                );
+                            }}
                             onMove={(deltaX, deltaY) =>
                               moveField(field.id, deltaX, deltaY, setFields)
                             }
