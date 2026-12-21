@@ -54,6 +54,7 @@ import { FontPicker } from "@/components/ui/font-picker";
 import { bundledFonts, bundledFamily } from "@/lib/document-fonts";
 import { PdfPageCanvas } from "@/components/envelopes/pdf-page-canvas";
 import { prepareWordFields, type WordBox } from "@/lib/word-prefills";
+import { type TextSample, wordStyle } from "@/lib/nearby-text";
 import styles from "./word-processor.module.css";
 
 type Props = {
@@ -74,6 +75,7 @@ type Props = {
     title: string,
     pages: number,
     boxes: WordBox[],
+    textPages: TextSample[][],
   ) => void;
 };
 async function loadFamily(name: string) {
@@ -141,6 +143,89 @@ function decodeImage(url: string) {
   const image = new Image();
   image.src = url;
   return image.decode().then(() => image);
+}
+
+// The exported pages are images. Keep only the text geometry and appearance
+// for matching, without adding a hidden text layer to the signed PDF.
+function wordTextPages(command: Editor["command"], count: number) {
+  const { data, options } = command.getValue();
+  const pageHeight =
+    (options.paperDirection === PaperDirection.HORIZONTAL
+      ? options.width
+      : options.height) ?? 1056;
+  const stride = pageHeight + (options.pageGap ?? 0);
+  const pages = Array.from({ length: count }, (): TextSample[] => []);
+  const segments =
+    typeof Intl.Segmenter === "function"
+      ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+      : undefined;
+  let index = 0;
+  function visit(parts: typeof data.main) {
+    for (const part of parts) {
+      if (part.valueList?.length) {
+        visit(part.valueList);
+        continue;
+      }
+      if (
+        part.type &&
+        !["text", "superscript", "subscript"].includes(part.type)
+      ) {
+        index++;
+        continue;
+      }
+      const startIndex = index;
+      index += /^[\x00-\x7f]*$/.test(part.value)
+        ? part.value.length
+        : segments
+          ? Array.from(segments.segment(part.value)).length
+          : Array.from(part.value).length;
+      if (!part.value.trim() || part.color === "rgba(0,0,0,0)") continue;
+      const style = wordStyle(part, options);
+      for (const rect of command.getRangeRects({
+        startIndex,
+        endIndex: index,
+      })) {
+        const page = Math.floor(rect.y / stride);
+        if (rect.width > 0)
+          pages[page]?.push({
+            x: rect.x * 0.75,
+            width: rect.width * 0.75,
+            centerY: (rect.y - page * stride + rect.height / 2) * 0.75,
+            style,
+          });
+      }
+    }
+  }
+  visit(data.main);
+  return pages;
+}
+
+// For previously saved Word templates, lay out a read-only copy once.
+export async function savedWordTextPages(
+  source: string,
+  count: number,
+  signal: AbortSignal,
+) {
+  const { data, options } = JSON.parse(source) as IEditorResult;
+  await loadUsedFonts(source);
+  signal.throwIfAborted();
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-20000px;top:0;pointer-events:none";
+  document.body.append(host);
+  let editor: Editor | undefined;
+  try {
+    editor = new Editor(host, data, {
+      ...layout(options),
+      mode: EditorMode.PRINT,
+      locale: "en",
+      maxSize: 96,
+      scale: 1,
+    });
+    return wordTextPages(editor.command, count);
+  } finally {
+    editor?.destroy();
+    host.remove();
+  }
 }
 
 async function makeDocument(editor: Editor) {
@@ -252,6 +337,7 @@ async function makeDocument(editor: Editor) {
       }),
       source,
       count: pages.length,
+      textPages: wordTextPages(printer, pages.length),
       boxes,
     };
   } finally {
@@ -538,13 +624,15 @@ export default function WordProcessor({
           onClick={() =>
             editor &&
             run("Preparing PDF…", async () => {
-              const { pdf, source, count, boxes } = await makeDocument(editor);
+              const { pdf, source, count, boxes, textPages } =
+                await makeDocument(editor);
               done(
                 pdf,
                 source,
                 name.trim() || "Untitled document",
                 count,
                 boxes,
+                textPages,
               );
             })
           }

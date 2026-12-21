@@ -1,6 +1,6 @@
 import type { IEditorResult, IElement } from "@hufe921/canvas-editor";
 import type { FieldPlacement, FieldTextStyle } from "./schemas/field.ts";
-import { bundledFamily, documentFonts } from "./document-fonts.ts";
+import { wordStyle } from "./nearby-text.ts";
 import { senderVariableKey } from "./sender-variables.ts";
 
 export type WordBox = Pick<
@@ -29,32 +29,14 @@ export function prepareWordFields({
       const key = senderVariableKey(prefillKey);
       const index = counts.get(key) ?? 0;
       counts.set(key, index + 1);
-      const font = part.font ?? options.defaultFont ?? "Arimo";
-      const color =
-        part.color && /^#[0-9a-f]{6}$/i.test(part.color)
-          ? part.color
-          : undefined;
       markers.push({
         token,
         wordAnchor: key + "#" + index,
         prefillKey,
         textStyle: {
-          font:
-            bundledFamily(font) ??
-            documentFonts.find((f) => f === font) ??
-            "Arimo",
-          size: Math.max(
-            6,
-            Math.min(
-              72,
-              Math.round((part.size ?? options.defaultSize ?? 16) * 0.75),
-            ),
-          ),
-          bold: !!part.bold,
-          italic: !!part.italic,
+          ...wordStyle(part, options),
           underline: !!part.underline,
           strike: !!part.strikeout,
-          color,
           align: "left",
         },
       });

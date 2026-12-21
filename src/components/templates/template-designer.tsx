@@ -3,6 +3,7 @@
 import { mergeWordFields, type WordBox } from "@/lib/word-prefills";
 import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
+import type { TextSample } from "@/lib/nearby-text";
 import dynamic from "next/dynamic";
 import { normalizeSigningSteps } from "@/lib/signing-steps";
 import { renumberPrefills } from "@/lib/field-design";
@@ -86,6 +87,23 @@ export function TemplateDesigner({
   const [documentSource, setDocumentSource] = useState(
     existing?.documentSource ?? "",
   );
+  const [textPages, setTextPages] = useState<TextSample[][]>();
+  const pageCount = record?.pageCount;
+  useEffect(() => {
+    if (!editing || !documentSource || !pageCount || textPages) return;
+    const controller = new AbortController();
+    import("./word-processor")
+      .then((module) =>
+        module.savedWordTextPages(documentSource, pageCount, controller.signal),
+      )
+      .then((pages) => {
+        if (!controller.signal.aborted) setTextPages(pages);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTextPages([]);
+      });
+    return () => controller.abort();
+  }, [editing, documentSource, pageCount, textPages]);
   const [writing, setWriting] = useState<"new" | "edit" | "pdf" | File>();
   const [original, setOriginal] = useState<File>();
   const [conversion, setConversion] =
@@ -106,6 +124,7 @@ export function TemplateDesigner({
     setFile(pdf);
     setOriginal(pdf);
     setDocumentSource("");
+    setTextPages(undefined);
     setConversion(undefined);
     if (pdf !== file) setWorkingFields([]);
     setError("");
@@ -357,7 +376,7 @@ export function TemplateDesigner({
               : name
         }
         cancel={() => setWriting(undefined)}
-        done={(pdf, source, title, pages, boxes) => {
+        done={(pdf, source, title, pages, boxes, styles) => {
           const reset =
             writing !== "edit" &&
             !(writing === "pdf" && (existing || original === file)) &&
@@ -396,6 +415,7 @@ export function TemplateDesigner({
           setConversion(undefined);
           setFile(pdf);
           setDocumentSource(source);
+          setTextPages(styles);
           setName(title);
           setWriting(undefined);
           setError("");
@@ -464,13 +484,15 @@ export function TemplateDesigner({
         </button>
       </main>
     );
-  if (editing && record)
+  if (editing && record && (!documentSource || textPages))
     return (
       <PrepareLiveShell
         envelopeId={record.envelopeId}
         record={record}
         template={{
           preview: initialPreview,
+          textPages,
+          word: !!documentSource,
           save,
           setup(fields) {
             setWorkingFields(fields);

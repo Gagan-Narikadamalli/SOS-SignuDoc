@@ -6,6 +6,13 @@ import {
   nextPrefill,
 } from "@/lib/field-design";
 import { copyField, alignFields, operations } from "@/lib/field-operations";
+import {
+  applyNearbyStyle,
+  automaticPrefill,
+  nearbyText,
+  matchStyle,
+  type TextSample,
+} from "@/lib/nearby-text";
 import { FieldAppearance, initialStyle } from "./field-appearance";
 import { PreviewLayer } from "./preview-layer";
 import {
@@ -29,6 +36,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useCallback,
   useId,
   useRef,
   useState,
@@ -110,6 +118,8 @@ type PrepareFieldType = FieldPlacement["type"];
 type FieldToolId = PrepareFieldType | "yes-no" | "sender-prefill";
 
 type TemplateControls = {
+  word?: boolean;
+  textPages?: TextSample[][];
   preview?: boolean;
   save: (fields: FieldPlacement[]) => Promise<void>;
   setup: (fields: FieldPlacement[]) => void;
@@ -122,6 +132,7 @@ type PrepareLiveShellProps = {
 };
 
 type PrepareField = FieldPlacement & {
+  pendingMatch?: "place" | "edit";
   id: string;
 };
 
@@ -182,6 +193,8 @@ type FieldToolButtonProps = {
 };
 
 type FieldEditorProps = {
+  nearby?: TextSample;
+  readingStyles: boolean;
   fieldName: string;
   page: { widthPt: number; heightPt: number };
   onFormat: (
@@ -617,6 +630,20 @@ function PrepareLiveShellContent({
   const signers = buildLiveSigners(record.signers);
   const initialFields = renumberPrefills(buildLiveFields(record.fields));
   const [activePage, setActivePage] = useState(1);
+  const [nativeText, setNativeText] = useState<{
+    page: number;
+    items: TextSample[];
+  }>();
+  const textSamples = template?.word
+    ? template.textPages
+      ? (template.textPages[activePage - 1] ?? [])
+      : undefined
+    : nativeText?.page === activePage
+      ? nativeText.items
+      : undefined;
+  const activePageRecord =
+    record.pages.find((page) => page.pageNumber === activePage) ??
+    record.pages[0];
   const [selectedSignerId, setSelectedSignerId] = useState(
     signers[0]?.id ?? "",
   );
@@ -638,11 +665,56 @@ function PrepareLiveShellContent({
   const [snap, setSnap] = useState(false);
   const [clipboardId, setClipboardId] = useState<string>();
   const [previewSigner, setPreviewSigner] = useState("");
+  // Users can place or type while PDF.js is still reading this page.
+  // Finish the pending match without making it a separate undo step.
+  const receiveText = useCallback(
+    (page: number, items: TextSample[]) => {
+      setNativeText({ page, items });
+      const bounds = record.pages.find((p) => p.pageNumber === page);
+      if (!bounds) return;
+      setHistory((prev) => {
+        if (!prev.fields.some((f) => f.pendingMatch && f.page === page))
+          return prev;
+        return {
+          ...prev,
+          fields: prev.fields.map((f) => {
+            if (!f.pendingMatch || f.page !== page) return f;
+            const { pendingMatch, ...rest } = f;
+            return automaticPrefill(rest)
+              ? applyNearbyStyle(rest, items, bounds, pendingMatch === "place")
+              : rest;
+          }),
+        };
+      });
+    },
+    [record.pages],
+  );
   function setFields(change: SetStateAction<PrepareField[]>) {
     setHistory((previous) => {
-      const next =
+      const changed =
         typeof change === "function" ? change(previous.fields) : change;
-      if (next === previous.fields) return previous;
+      if (changed === previous.fields) return previous;
+      const old = new Map(previous.fields.map((f) => [f.id, f]));
+      const next = changed.map((f) => {
+        if (f.page !== activePage || !automaticPrefill(f)) return f;
+        const before = old.get(f.id);
+        if (before === f) return f;
+        const placing = f.pendingMatch === "place";
+        const moved = before && (f.x !== before.x || f.y !== before.y);
+        const filling = before && before.prefillValue !== f.prefillValue;
+        if (!placing && !moved && !filling && before?.prefillKey) return f;
+        if (!textSamples)
+          return { ...f, pendingMatch: f.pendingMatch ?? ("edit" as const) };
+        const matched = applyNearbyStyle(
+          f,
+          textSamples,
+          activePageRecord,
+          placing,
+        );
+        return f.pendingMatch
+          ? { ...matched, pendingMatch: undefined }
+          : matched;
+      });
       return {
         fields: next,
         past:
@@ -721,9 +793,6 @@ function PrepareLiveShellContent({
         )
       : fields;
   const pageFields = previewFields.filter((field) => field.page === activePage);
-  const activePageRecord =
-    record.pages.find((page) => page.pageNumber === activePage) ??
-    record.pages[0];
   const selectedField =
     fields.find(
       (field) => field.id === selectedFieldId && field.page === activePage,
@@ -766,6 +835,10 @@ function PrepareLiveShellContent({
         fieldName: numbered.find((item) => item.field.id === selectedField.id)!
           .name,
         page: activePageRecord,
+        nearby:
+          textSamples &&
+          nearbyText(textSamples, selectedField, activePageRecord),
+        readingStyles: !textSamples,
         isTemplate,
         onValue: (value: string) =>
           setFields((current) =>
@@ -1834,6 +1907,7 @@ function PrepareLiveShellContent({
                     }}
                   >
                     <PdfPageCanvas
+                      onTextSamples={template?.word ? undefined : receiveText}
                       documentUrl={
                         isTemplate ? record.pdfUrl : preferredDocumentUrl
                       }
@@ -2597,6 +2671,8 @@ function SenderVariablesPanel({
 }
 
 function FieldEditor({
+  nearby,
+  readingStyles,
   fieldName,
   page,
   onFormat,
@@ -2684,6 +2760,31 @@ function FieldEditor({
               onChange={(event) => onValue(event.target.value)}
             />
           </label>
+        )}
+        {field.prefillKey && (
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-(--secondary)">
+            <button
+              type="button"
+              disabled={!nearby}
+              className="btn-quiet text-xs disabled:opacity-60"
+              aria-pressed={!!field.textStyle?.matchDocument && !!nearby}
+              onClick={() => {
+                if (nearby)
+                  onFormat({ textStyle: matchStyle(field.textStyle, nearby) });
+              }}
+            >
+              Match document
+            </button>
+            <span>
+              {readingStyles
+                ? "Reading text…"
+                : !nearby
+                  ? "No nearby text"
+                  : field.textStyle?.matchDocument
+                    ? "Auto · " + nearby.style.font
+                    : nearby.style.font + " · " + nearby.style.size + " pt"}
+            </span>
+          </div>
         )}
         <FieldAppearance field={field} page={page} onChange={onFormat} />
         {field.type === "text" ? (
@@ -3067,7 +3168,11 @@ function placeField(
         ? window.crypto.randomUUID()
         : `field-${fieldCounterRef.current}`,
     label: tool.type === "radio" ? "Option 1" : undefined,
-    textStyle: tool.id === "sender-prefill" ? initialStyle("text") : undefined,
+    textStyle:
+      tool.id === "sender-prefill"
+        ? { ...initialStyle("text"), matchDocument: true }
+        : undefined,
+    pendingMatch: tool.id === "sender-prefill" ? "place" : undefined,
     prefillValue: tool.id === "sender-prefill" ? "" : undefined,
     options: tool.type === "dropdown" ? [] : undefined,
     page: activePage,

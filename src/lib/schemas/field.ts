@@ -53,7 +53,8 @@ const MAX_DRAWN_SIGNATURE_DATA_URL_LENGTH =
 
 export const fieldTextStyleSchema = z.object({
   font: z.enum(documentFonts),
-  size: z.number().int().min(6).max(72),
+  size: z.number().min(6).max(72),
+  matchDocument: z.boolean().optional(),
   bold: z.boolean(),
   italic: z.boolean(),
   underline: z.boolean().optional(),

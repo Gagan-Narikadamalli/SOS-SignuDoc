@@ -1,5 +1,7 @@
 "use client";
 
+import { face, type TextSample } from "@/lib/nearby-text";
+import { readPdfPageText } from "@/lib/pdf-page-text";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -16,6 +18,7 @@ type PdfRenderTask = ReturnType<PdfPageProxy["render"]>;
 export type PdfPageRenderState = "error" | "loading" | "ready";
 
 type PdfPageCanvasProps = {
+  onTextSamples?: (page: number, samples: TextSample[]) => void;
   transparent?: boolean;
   documentUrl: string | null;
   onRenderStateChange?: (state: PdfPageRenderState) => void;
@@ -24,6 +27,7 @@ type PdfPageCanvasProps = {
 
 export function PdfPageCanvas({
   transparent = false,
+  onTextSamples,
   documentUrl,
   onRenderStateChange,
   pageNumber,
@@ -110,6 +114,7 @@ export function PdfPageCanvas({
         loadingTask = pdfjs.getDocument({
           standardFontDataUrl: PDF_JS_STANDARD_FONT_DATA_URL,
           url: documentUrl,
+          fontExtraProperties: !!onTextSamples,
         });
         const nextDocument = await loadingTask.promise;
 
@@ -136,7 +141,35 @@ export function PdfPageCanvas({
       loadingTask?.destroy();
       void activeDocument?.destroy();
     };
-  }, [documentUrl]);
+  }, [documentUrl, onTextSamples]);
+
+  useEffect(() => {
+    if (!onTextSamples || !documentProxy) return;
+    let active = true;
+    const collect = async () => {
+      const page = await documentProxy.getPage(pageNumber);
+      if (!active) return;
+      const pdfjs = await loadPdfJsModule();
+      const { runs } = await readPdfPageText(pdfjs, page, 1);
+      // Use the baseline convention of the PDF finalizer.
+      if (active)
+        onTextSamples(
+          pageNumber,
+          runs.map((run) => ({
+            x: run.x,
+            centerY: run.y - run.size * 0.3,
+            width: run.width,
+            style: face(run.font, run.size, run),
+          })),
+        );
+    };
+    void collect().catch(() => {
+      if (active) onTextSamples(pageNumber, []);
+    });
+    return () => {
+      active = false;
+    };
+  }, [documentProxy, pageNumber, onTextSamples]);
 
   useEffect(() => {
     if (

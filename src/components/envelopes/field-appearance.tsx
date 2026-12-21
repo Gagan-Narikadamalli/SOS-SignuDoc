@@ -117,7 +117,13 @@ export function FieldAppearance({
 }) {
   const style = field.textStyle ?? initialStyle(field.type);
   const patch = (part: Partial<FieldTextStyle>) =>
-    onChange({ textStyle: { ...style, ...part } });
+    onChange({
+      textStyle: {
+        ...style,
+        ...part,
+        ...(field.prefillKey ? { matchDocument: false } : {}),
+      },
+    });
   const textual = ["text", "name", "date", "number", "dropdown"].includes(
     field.type,
   );
@@ -139,6 +145,7 @@ export function FieldAppearance({
                 className="field-input mt-1"
                 type="number"
                 min="6"
+                step="0.01"
                 max="72"
                 key={style.size}
                 defaultValue={style.size}
@@ -150,11 +157,12 @@ export function FieldAppearance({
                     72,
                     Math.max(
                       6,
-                      Math.round(Number(e.target.value) || style.size),
+                      Math.round((Number(e.target.value) || style.size) * 100) /
+                        100,
                     ),
                   );
                   e.target.value = String(size);
-                  patch({ size });
+                  if (size !== style.size) patch({ size });
                 }}
               />
             </label>
