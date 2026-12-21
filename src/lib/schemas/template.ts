@@ -10,6 +10,7 @@ import {
   envelopeTitleSchema,
   idSchema,
   nameSchema,
+  normalizedSizeSchema,
   nonEmptyStringSchema,
 } from "./common.ts";
 import { duplicateSignerEmailMessage, signerIdentityKey } from "./signer.ts";
@@ -83,6 +84,26 @@ export const saveTemplateSchema = z.object({
 
 /** Starting an envelope from a template: who fills each role, in order. */
 export const useTemplateSchema = z.object({
+  personalization: z
+    .object({
+      revision: z.number().int().positive(),
+      values: z.array(
+        z.object({
+          name: z.string().trim().min(1).max(100),
+          value: z.string().max(5000),
+        }),
+      ),
+      sizes: z
+        .array(
+          z.object({
+            index: z.number().int().nonnegative(),
+            width: normalizedSizeSchema,
+            height: normalizedSizeSchema,
+          }),
+        )
+        .default([]),
+    })
+    .optional(),
   signers: z
     .array(
       z.object({

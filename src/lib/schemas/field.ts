@@ -55,6 +55,7 @@ export const fieldTextStyleSchema = z.object({
   font: z.enum(documentFonts),
   size: z.number().min(6).max(72),
   matchDocument: z.boolean().optional(),
+  autoSize: z.boolean().optional(),
   bold: z.boolean(),
   italic: z.boolean(),
   underline: z.boolean().optional(),

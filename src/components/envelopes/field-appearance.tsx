@@ -1,3 +1,4 @@
+import { autoSizes } from "@/lib/prefill-size";
 import { FontPicker } from "@/components/ui/font-picker";
 import { documentFontCss } from "@/lib/document-fonts";
 import { useRef, useLayoutEffect, type CSSProperties } from "react";
@@ -238,8 +239,26 @@ export function FieldAppearance({
               </button>
             )}
           </div>
+          {field.prefillKey && (
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <input
+                type="checkbox"
+                checked={autoSizes(field)}
+                onChange={(e) =>
+                  onChange({
+                    textStyle: { ...style, autoSize: e.target.checked },
+                  })
+                }
+              />
+              Resize to text
+            </label>
+          )}
           <p className="text-xs text-(--secondary)">
-            {!field.textStyle ? "Automatic sizing until you set a style. " : ""}
+            {autoSizes(field)
+              ? "Boxes grow into available space. "
+              : !field.textStyle
+                ? "Automatic sizing until you set a style. "
+                : ""}
             Long text shrinks to fit. Check Preview before saving.
           </p>
         </>
@@ -269,7 +288,13 @@ export function FieldAppearance({
                     Math.max(1, Number(e.target.value) || points) / extent,
                   );
                   e.target.value = String(Math.round(size * extent * 10) / 10);
-                  onChange({ [axis]: size });
+                  if (Number(e.target.value) !== points)
+                    onChange({
+                      [axis]: size,
+                      ...(field.prefillKey
+                        ? { textStyle: { ...style, autoSize: false } }
+                        : {}),
+                    });
                 }}
               />
             </label>

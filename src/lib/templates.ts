@@ -1,3 +1,4 @@
+import { senderVariableKey } from "./sender-variables.ts";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -233,7 +234,14 @@ export async function listTemplatesForUser(
   }));
 }
 
+export type PersonalTemplateData = UseTemplateData & {
+  revision: number;
+  fields: FieldPlacement[];
+  pageCount: number;
+};
 export type TemplateForBulkSend = UseTemplateData & {
+  revision: number;
+  pageCount: number;
   fields: unknown;
   sourcePdfFilename: string;
   sourcePdfKey: string;
@@ -415,6 +423,8 @@ export async function getTemplateForBulkSend(
   return {
     fieldCountLabel: countLabel(countFields(row.fields), "field"),
     fields: row.fields,
+    revision: row.revision,
+    pageCount: row.pageCount,
     id: row.id,
     name: row.name,
     pageCountLabel: countLabel(row.pageCount, "page"),
@@ -428,7 +438,7 @@ export async function getUseTemplateDataForUser(
   userId: string,
   templateId: string,
   database: DbExecutor = getDb(),
-): Promise<UseTemplateData | null> {
+): Promise<PersonalTemplateData | null> {
   const template = await getTemplateForBulkSend(userId, templateId, database, {
     checkDropdownReadability: false,
   });
@@ -437,7 +447,12 @@ export async function getUseTemplateDataForUser(
     return null;
   }
 
+  const fields = fieldPlacementListSchema.safeParse(template.fields);
+  if (!fields.success) throw new TemplateError(UNUSABLE_TEMPLATE_MESSAGE, 409);
   return {
+    fields: fields.data,
+    revision: template.revision,
+    pageCount: template.pageCount,
     fieldCountLabel: template.fieldCountLabel,
     id: template.id,
     name: template.name,
@@ -685,6 +700,52 @@ export async function createDraftFromTemplate(
     );
   }
 
+  // Only the owner’s current template determines which fields are sender
+  // values. Never take roles, positions, or signer answers from this form.
+  const edits = parsedInput.personalization;
+  let draftFields = fields.data;
+  if (edits) {
+    if (edits.revision !== template.revision)
+      throw new TemplateError(
+        "This template changed. Reopen it before creating a draft.",
+        409,
+      );
+    const permitted = new Set(
+      fields.data.flatMap((f) =>
+        f.prefillKey ? [senderVariableKey(f.prefillKey)] : [],
+      ),
+    );
+    const values = new Map<string, string>();
+    for (const entry of edits.values) {
+      const key = senderVariableKey(entry.name);
+      if (!permitted.has(key) || values.has(key))
+        throw new TemplateError("Unknown or repeated sender field.", 400);
+      values.set(key, entry.value);
+    }
+    const sizes = new Map<number, { width: number; height: number }>();
+    for (const { index, width, height } of edits.sizes) {
+      const field = fields.data[index];
+      if (
+        !field?.prefillKey ||
+        !values.has(senderVariableKey(field.prefillKey)) ||
+        sizes.has(index) ||
+        field.textStyle?.autoSize === false ||
+        field.x + width > 1.000001 ||
+        field.y + height > 1.000001
+      )
+        throw new TemplateError("Invalid sender field size.", 400);
+      sizes.set(index, { width, height });
+    }
+    draftFields = fieldPlacementListSchema.parse(
+      fields.data.map((field, i) => {
+        if (!field.prefillKey) return field;
+        const value = values.get(senderVariableKey(field.prefillKey));
+        if (value === undefined) return field;
+        return { ...field, prefillValue: value, ...sizes.get(i) };
+      }),
+    );
+  }
+
   let sourcePdf: Uint8Array;
 
   try {
@@ -742,7 +803,7 @@ export async function createDraftFromTemplate(
       userId,
       envelopeId,
       {
-        fields: fields.data.map((field) => ({
+        fields: draftFields.map((field) => ({
           ...field,
           signerId: signerIdByRoleId.get(field.signerId),
         })),

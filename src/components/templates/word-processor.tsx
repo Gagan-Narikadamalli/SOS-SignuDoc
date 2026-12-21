@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Component,
   useEffect,
   useLayoutEffect,
   useState,
@@ -347,7 +348,32 @@ async function makeDocument(editor: Editor) {
   }
 }
 
-export default function WordProcessor({
+export default class WordProcessor extends Component<Props> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed)
+      return (
+        <div role="alert" className="panel m-6 space-y-4 p-6">
+          <p>
+            Word could not display this layout. Your original file is unchanged.
+            Export it to PDF to retain the page layout.
+          </p>
+          <button
+            className="btn-quiet"
+            type="button"
+            onClick={this.props.cancel}
+          >
+            Back to template
+          </button>
+        </div>
+      );
+    return <WordEditor {...this.props} />;
+  }
+}
+function WordEditor({
   initial,
   conversion,
   upload,
@@ -466,26 +492,69 @@ export default function WordProcessor({
     async function init() {
       try {
         if (upload) {
-          const [plugin, arrayBuffer] = await Promise.all([
+          const [plugin, prepared] = await Promise.all([
             import("@hufe921/canvas-editor-plugin-docx"),
-            upload.arrayBuffer(),
+            import("@/lib/word-import").then((m) => m.prepareDocx(upload)),
           ]);
           if (disposed) return;
           instance.use(plugin.default);
           // The DOCX reader emits empty page-break runs. Canvas pagination
           // requires a newline, just like a break inserted from the ribbon.
           const setValue = c.executeSetValue;
-          c.executeSetValue = (data, options) => {
-            for (const item of data.main ?? []) {
-              if (item.type === "pageBreak" && !item.value) item.value = "\n";
-              if (item.type === "tab" && !item.value) item.value = "\t";
-            }
-            setValue(data, options);
+          const update = c.executeUpdateOptions;
+          // Stage the data until parsing succeeds. A malformed table or
+          // oversized paper should never be allocated on the live canvas.
+          let data: Parameters<typeof setValue>[0] | undefined;
+          let options: Parameters<typeof update>[0] | undefined;
+          c.executeSetValue = (value) => {
+            data = value;
+          };
+          c.executeUpdateOptions = (value) => {
+            options = value;
           };
           try {
-            await c.executeImportDocx({ arrayBuffer });
+            await c.executeImportDocx({ arrayBuffer: prepared.bytes });
+            if (disposed) return;
+            const content = data as Parameters<typeof setValue>[0] | undefined;
+            if (!content?.main?.length) throw Error("Empty document");
+            for (const item of content.main) {
+              if (item.type === "pageBreak") item.value = "\n";
+              if (item.type === "tab" && !item.value) item.value = "\t";
+            }
+            const setup = options as IEditorOption | undefined;
+            if (setup) {
+              const {
+                width = 816,
+                height = 1056,
+                margins = [96, 96, 96, 96],
+              } = setup;
+              if (
+                Math.min(width, height) < 120 ||
+                Math.max(width, height) > 3200 ||
+                margins[0] + margins[2] >= height - 40 ||
+                margins[1] + margins[3] >= width - 40
+              )
+                throw Error("Unsupported paper");
+              if (
+                setup.paperDirection === PaperDirection.HORIZONTAL &&
+                width > height
+              ) {
+                setup.width = height;
+                setup.height = width;
+              }
+              update(setup);
+            }
+            setValue(content);
+          } catch (cause) {
+            if (disposed) return;
+            if (!prepared.text.some((el) => el.value.trim())) throw cause;
+            setValue({ main: prepared.text, header: [], footer: [] });
+            setError(
+              "Opened a text-only recovery copy. Check page breaks and formatting. Upload a PDF to preserve the original layout.",
+            );
           } finally {
             c.executeSetValue = setValue;
+            c.executeUpdateOptions = update;
           }
         }
         if (disposed) return;

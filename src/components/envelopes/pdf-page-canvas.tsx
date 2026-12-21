@@ -10,7 +10,7 @@ import {
 } from "@/lib/pdfjs-client";
 
 type PdfJsModule = Awaited<ReturnType<typeof loadPdfJsModule>>;
-type PdfDocumentProxy = Awaited<
+export type PdfDocumentProxy = Awaited<
   ReturnType<PdfJsModule["getDocument"]>["promise"]
 >;
 type PdfPageProxy = Awaited<ReturnType<PdfDocumentProxy["getPage"]>>;
@@ -18,6 +18,7 @@ type PdfRenderTask = ReturnType<PdfPageProxy["render"]>;
 export type PdfPageRenderState = "error" | "loading" | "ready";
 
 type PdfPageCanvasProps = {
+  onDocument?: (doc: PdfDocumentProxy | null) => void;
   onTextSamples?: (page: number, samples: TextSample[]) => void;
   transparent?: boolean;
   documentUrl: string | null;
@@ -27,6 +28,7 @@ type PdfPageCanvasProps = {
 
 export function PdfPageCanvas({
   transparent = false,
+  onDocument,
   onTextSamples,
   documentUrl,
   onRenderStateChange,
@@ -125,6 +127,7 @@ export function PdfPageCanvas({
 
         activeDocument = nextDocument;
         setDocumentProxy(nextDocument);
+        onDocument?.(nextDocument);
       } catch (error) {
         if (isActive) {
           console.error("Failed to load the PDF preview document.", error);
@@ -138,10 +141,11 @@ export function PdfPageCanvas({
 
     return () => {
       isActive = false;
+      onDocument?.(null);
       loadingTask?.destroy();
       void activeDocument?.destroy();
     };
-  }, [documentUrl, onTextSamples]);
+  }, [documentUrl, onTextSamples, onDocument]);
 
   useEffect(() => {
     if (!onTextSamples || !documentProxy) return;

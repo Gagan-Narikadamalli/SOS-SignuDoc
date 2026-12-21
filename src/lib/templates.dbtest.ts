@@ -998,3 +998,64 @@ test("duplicating a template keeps the editable document and styled fields indep
     Buffer.from(sourcePdf),
   );
 });
+
+test("personalization links sender fields in one draft and rejects stale or unauthorized changes", async () => {
+  const owner = await createUser(),
+    options = { database, storageService };
+  const entry = { required: false, prefillKey: "Name", prefillValue: "Name" };
+  const { id } = await saveTemplateDesign(
+    owner,
+    {
+      name: "Offer",
+      roles: [{ id: "staff", name: "Employee" }],
+      fields: [
+        field("staff", "text", 0.2, entry),
+        field("staff", "text", 0.25, { ...entry, page: 2, prefillKey: "name" }),
+        field("staff", "signature", 0.5),
+      ],
+    },
+    { body: sourcePdf, filename: "offer.pdf", contentType: "application/pdf" },
+    options,
+  );
+  const form = await getUseTemplateDataForUser(owner, id, database);
+  assert.ok(form);
+  const make = (patch: Record<string, unknown>) =>
+    createDraftFromTemplate(
+      owner,
+      id,
+      {
+        title: "Offer",
+        signers: [{ name: "Sam", email: "sam@example.test" }],
+        personalization: {
+          revision: form.revision,
+          values: [{ name: "NAME", value: "Sam" }],
+          sizes: [{ index: 0, width: 0.12, height: 0.02 }],
+          ...patch,
+        },
+      },
+      options,
+    );
+  await assert.rejects(make({ revision: form.revision + 1 }), {
+    statusCode: 409,
+  });
+  await assert.rejects(
+    make({ values: [{ name: "Signature", value: "Sam" }] }),
+    { statusCode: 400 },
+  );
+  await assert.rejects(
+    make({ sizes: [{ index: 2, width: 0.15, height: 0.05 }] }),
+    { statusCode: 400 },
+  );
+  const made = await make({});
+  const copy = await getPrepareEnvelopeDataForUser(owner, made.envelopeId, {
+    database,
+  });
+  assert.deepEqual(
+    copy?.fields.slice(0, 2).map((f) => f.prefillValue),
+    ["Sam", "Sam"],
+  );
+  assert.equal(copy?.fields[0]?.width, 0.12);
+  const original = await getTemplateDesign(owner, id, database);
+  assert.equal(original?.fields[0]?.prefillValue, "Name");
+  assert.equal(original?.fields[0]?.width, 0.2);
+});
