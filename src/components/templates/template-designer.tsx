@@ -418,7 +418,22 @@ export function TemplateDesigner({
           setTextPages(styles);
           setName(title);
           setWriting(undefined);
+          // Continue directly to field placement. Settings remains available
+          // from the field editor for changing the title and recipients.
+          setInitialPreview(false);
+          setRecord(undefined);
+          const checked = templateRolesSchema.safeParse(roles);
+          if (!checked.success || removing) {
+            setError(
+              removing
+                ? "Finish removing the role before adding fields."
+                : (checked.error?.issues[0]?.message ?? "Check role names."),
+            );
+            return;
+          }
+          setRoles(checked.data);
           setError("");
+          setEditing(true);
         }}
       />
     );
@@ -506,7 +521,9 @@ export function TemplateDesigner({
   if (loading || editing)
     return (
       <main className="p-10 text-center" role="status">
-        Opening document…
+        {editing && documentSource
+          ? "Opening PDF for field placement…"
+          : "Opening document…"}
       </main>
     );
 

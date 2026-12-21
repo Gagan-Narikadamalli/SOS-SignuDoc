@@ -233,7 +233,22 @@ export async function savedWordTextPages(
   }
 }
 
-async function makeDocument(editor: Editor) {
+async function makeDocument(
+  editor: Editor,
+  pageCount: number,
+  progress: (status: string) => void,
+) {
+  // Let the browser paint each status even when PDF encoding is CPU-bound.
+  async function report(message: string) {
+    progress(message);
+    await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+  await report(
+    "Preparing PDF · Rendering " +
+      pageCount +
+      (pageCount === 1 ? " page" : " pages") +
+      "…",
+  );
   const c = editor.command;
   c.executeSearch(null);
   c.executeSetZone(EditorZone.MAIN);
@@ -268,18 +283,41 @@ async function makeDocument(editor: Editor) {
 
     const { PDFDocument } = await import("pdf-lib");
     const pdf = await PDFDocument.create();
-    const pages = await printer.getImage({
-      pixelRatio: 2,
-      mode: EditorMode.PRINT,
-    });
+    // The renderer allocates every page at once. Limit peak memory on
+    // long documents while keeping field coordinates in CSS pixels.
+    const pixelRatio = pageCount > 10 ? 1.5 : 2;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const pages = await Promise.race([
+      printer.getImage({ pixelRatio, mode: EditorMode.PRINT }),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () =>
+            reject(
+              new Error(
+                "PDF rendering took too long. Your edits are still here. Try Use document again.",
+              ),
+            ),
+          60000,
+        );
+      }),
+    ]).finally(() => clearTimeout(timeout));
+    if (!pages.length)
+      throw Error(
+        "No pages rendered. Your edits are still here. Try Use document again.",
+      );
     if (pages.length > MAX_PDF_PAGES)
       throw Error("Use up to " + MAX_PDF_PAGES + " pages.");
-    for (const url of pages) {
-      // Two pixels per CSS pixel, 72 PDF points per 96 CSS pixels.
-      const image = await pdf.embedPng(url);
-      const width = (image.width * 72) / 192,
-        height = (image.height * 72) / 192;
-      sizes.push({ width: image.width / 2, height: image.height / 2 });
+    for (let i = 0; i < pages.length; i++) {
+      await report(
+        "Preparing PDF · Page " + (i + 1) + " of " + pages.length + "…",
+      );
+      const image = await pdf.embedPng(pages[i]!);
+      pages[i] = "";
+      const cssWidth = image.width / pixelRatio,
+        cssHeight = image.height / pixelRatio;
+      const width = (cssWidth * 72) / 96,
+        height = (cssHeight * 72) / 96;
+      sizes.push({ width: cssWidth, height: cssHeight });
       pdf
         .addPage([width, height])
         .drawImage(image, { x: 0, y: 0, width, height });
@@ -333,6 +371,7 @@ async function makeDocument(editor: Editor) {
     });
     if (new Blob([JSON.stringify(source)]).size > 3000000)
       throw Error("Reduce the images or fields to fit the 3 MB editor limit.");
+    await report("Finishing PDF…");
     const bytes = await pdf.save();
     if (bytes.byteLength > MAX_UPLOAD_SIZE_BYTES)
       throw Error("The PDF exceeds 20 MB. Reduce its images or length.");
@@ -348,6 +387,7 @@ async function makeDocument(editor: Editor) {
   } finally {
     copy?.destroy();
     host.remove();
+    c.executeMode(EditorMode.CLEAN);
     c.executePageScale(zoom);
   }
 }
@@ -713,7 +753,7 @@ function WordEditor({
             editor &&
             run("Preparing PDF…", async () => {
               const { pdf, source, count, boxes, textPages } =
-                await makeDocument(editor);
+                await makeDocument(editor, pages, setBusy);
               done(
                 pdf,
                 source,
@@ -1303,7 +1343,11 @@ function WordEditor({
                   "Download PDF",
                   () =>
                     void run("Preparing PDF…", async () => {
-                      const { pdf } = await makeDocument(editor);
+                      const { pdf } = await makeDocument(
+                        editor,
+                        pages,
+                        setBusy,
+                      );
                       const a = document.createElement("a");
                       a.href = URL.createObjectURL(pdf);
                       a.download = (name.trim() || "Document") + ".pdf";
@@ -1312,7 +1356,8 @@ function WordEditor({
                     }),
                 )}
                 <span>
-                  Use document to continue. Save the template after preview.
+                  Use document opens the PDF for field placement. Preview it
+                  before saving.
                 </span>
               </>
             )}
