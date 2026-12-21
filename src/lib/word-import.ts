@@ -79,3 +79,59 @@ export async function prepareDocx(file: File) {
     text,
   };
 }
+
+// Word can repeat a logo carrying hundreds of KB of embedded color profiles
+// and thumbnails. Store its decoded pixels once per import without resizing.
+async function compactPicture(src: string) {
+  const img = new Image();
+  img.src = src;
+  try {
+    await img.decode();
+    if (!img.naturalWidth || img.naturalWidth * img.naturalHeight > 12000000)
+      return src;
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return src;
+    ctx.drawImage(img, 0, 0);
+    const png = canvas.toDataURL("image/png");
+    canvas.width = canvas.height = 0;
+    return png.startsWith("data:image/png;base64,") && png.length < src.length
+      ? png
+      : src;
+  } catch {
+    return src;
+  }
+}
+
+export async function prepareWordLayout(
+  data: import("@hufe921/canvas-editor").IEditorData,
+) {
+  const pictures = new Map<string, Promise<string>>();
+  const images: IElement[] = [];
+  function visit(items: IElement[]) {
+    for (const item of items) {
+      if (item.font === "Calibri") item.font = "Carlito";
+      if (
+        item.type === "image" &&
+        item.value.length > 200000 &&
+        /^data:image\/(jpeg|jpg|png);base64,/i.test(item.value)
+      ) {
+        images.push(item);
+        if (!pictures.has(item.value))
+          pictures.set(item.value, compactPicture(item.value));
+      }
+      if (item.valueList) visit(item.valueList);
+      for (const row of item.trList ?? []) {
+        // DOCX reader inserts a 40px minimum even for a single short line.
+        if (row.height === 40) row.height = 18;
+        for (const cell of row.tdList) visit(cell.value);
+      }
+    }
+  }
+  visit(data.main);
+  visit(data.header ?? []);
+  visit(data.footer ?? []);
+  for (const img of images) img.value = await pictures.get(img.value)!;
+}

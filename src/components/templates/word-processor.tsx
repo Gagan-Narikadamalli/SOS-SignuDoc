@@ -124,6 +124,8 @@ function layout(o: IEditorOption): IEditorOption {
     defaultFont,
     defaultSize,
     defaultRowMargin,
+    defaultBasicRowMarginHeight,
+    table,
   } = o;
   return {
     width,
@@ -138,6 +140,8 @@ function layout(o: IEditorOption): IEditorOption {
     defaultFont,
     defaultSize,
     defaultRowMargin,
+    defaultBasicRowMarginHeight,
+    table,
   };
 }
 function decodeImage(url: string) {
@@ -448,6 +452,9 @@ function WordEditor({
       container.current,
       { main: [{ value: "" }] },
       {
+        mode: EditorMode.CLEAN,
+        marginIndicatorSize: 0,
+        marginIndicatorColor: "transparent",
         width: 816,
         height: 1056,
         margins: [96, 96, 96, 96],
@@ -521,6 +528,10 @@ function WordEditor({
               if (item.type === "pageBreak") item.value = "\n";
               if (item.type === "tab" && !item.value) item.value = "\t";
             }
+            const { prepareWordLayout } = await import("@/lib/word-import");
+            await prepareWordLayout({ ...content, main: content.main });
+            await loadUsedFonts(JSON.stringify(content));
+            if (disposed) return;
             const setup = options as IEditorOption | undefined;
             if (setup) {
               const {
@@ -542,6 +553,14 @@ function WordEditor({
                 setup.width = height;
                 setup.height = width;
               }
+              // Use Word-like line and cell spacing instead of the large
+              // blank-editor leading. Keep these settings for reopen and print.
+              setup.defaultBasicRowMarginHeight = 2;
+              setup.table = {
+                ...setup.table,
+                tdPadding: [2, 4, 2, 4],
+                defaultTrMinHeight: 18,
+              };
               update(setup);
             }
             setValue(content);
