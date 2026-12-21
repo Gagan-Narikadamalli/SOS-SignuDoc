@@ -14,8 +14,8 @@ export function PreviewLayer({
   page: { widthPt: number; heightPt: number };
   showGuides: boolean;
 }) {
-  const [url, setUrl] = useState<string>();
-  const [failed, setFailed] = useState(false);
+  const [rendered, setRendered] = useState<{ body: string; url: string }>();
+  const [failure, setFailure] = useState<string>();
   const printed = fields.filter((f) => f.prefillKey && f.prefillValue?.trim());
   const body = printed.length
     ? JSON.stringify({
@@ -24,6 +24,8 @@ export function PreviewLayer({
         fields: printed,
       })
     : "";
+  const failed = failure === body;
+  const url = rendered?.body === body ? rendered.url : undefined;
   useEffect(() => {
     if (!body) return;
     const controller = new AbortController();
@@ -40,14 +42,17 @@ export function PreviewLayer({
         const blob = await response.blob();
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
+        setFailure(undefined);
+        setRendered({ body, url: objectUrl });
       } catch {
-        if (!controller.signal.aborted) setFailed(true);
+        if (!controller.signal.aborted) setFailure(body);
       }
     }
-    void render();
+    const timer = window.setTimeout(() => void render(), 350);
     return () => {
+      window.clearTimeout(timer);
       controller.abort();
+      setRendered(undefined);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [body]);

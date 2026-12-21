@@ -84,6 +84,7 @@ export const fieldPlacementSchema = z
     required: z.boolean().default(true),
     label: optionalTrimmedString(120),
     textStyle: fieldTextStyleSchema.optional(),
+    wordAnchor: z.string().min(1).max(350).optional(),
     prefillKey: z.string().trim().min(1).max(100).optional(),
     prefillValue: z.string().max(5000).optional(),
     // The choices of a dropdown. A draft may hold fewer than two while the

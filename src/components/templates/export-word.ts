@@ -7,6 +7,9 @@ import {
   Header,
   HeadingLevel,
   ImageRun,
+  HorizontalPositionRelativeFrom,
+  VerticalPositionRelativeFrom,
+  TextWrappingType,
   Packer,
   PageBreak,
   PageNumber,
@@ -46,6 +49,7 @@ export async function exportWord(
       text,
       font: e.font ?? options.defaultFont,
       size: Math.round((e.size ?? options.defaultSize ?? 16) * 1.5),
+      characterSpacing: e.letterSpacing ? twips(e.letterSpacing) : undefined,
       bold: e.bold,
       italics: e.italic,
       strike: e.strikeout,
@@ -83,7 +87,11 @@ export async function exportWord(
           spacing: {
             before: twips(e.spacingBefore),
             after: twips(e.spacingAfter),
-            line: Math.round(240 * (e.rowMargin ?? 1)),
+            line:
+              e.rowMargin === 0
+                ? twips((e.size ?? 16) * 1.07)
+                : Math.round(240 * (e.rowMargin ?? 1)),
+            lineRule: e.rowMargin === 0 ? "exact" : undefined,
           },
         }),
       );
@@ -123,6 +131,21 @@ export async function exportWord(
         children.push(
           new ImageRun({
             data: e.value,
+            floating:
+              e.imgDisplay === "float-bottom"
+                ? {
+                    horizontalPosition: {
+                      relative: HorizontalPositionRelativeFrom.PAGE,
+                      offset: 0,
+                    },
+                    verticalPosition: {
+                      relative: VerticalPositionRelativeFrom.PAGE,
+                      offset: 0,
+                    },
+                    behindDocument: true,
+                    wrap: { type: TextWrappingType.NONE },
+                  }
+                : undefined,
             transformation: { width: e.width ?? 160, height: e.height ?? 100 },
           }),
         );

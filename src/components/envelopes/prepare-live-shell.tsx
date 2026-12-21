@@ -126,6 +126,7 @@ type PrepareField = FieldPlacement & {
 };
 
 type LiveFieldSource = Array<{
+  wordAnchor?: string;
   textStyle?: FieldPlacement["textStyle"];
   prefillKey?: string;
   prefillValue?: string;
@@ -393,6 +394,7 @@ function buildLiveFields(
     id: field.id ?? `field-${index + 1}`,
     label: field.label,
     textStyle: field.textStyle,
+    wordAnchor: field.wordAnchor,
     prefillKey: field.prefillKey,
     prefillValue: field.prefillValue,
     options: field.options ? [...field.options] : undefined,
@@ -461,6 +463,7 @@ function buildFieldRequest(fields: readonly PrepareField[]) {
       id: field.id,
       label: field.label,
       textStyle: field.textStyle,
+      wordAnchor: field.wordAnchor,
       prefillKey: field.prefillKey,
       prefillValue: field.prefillKey ? field.prefillValue : undefined,
       options: field.type === "dropdown" ? (field.options ?? []) : undefined,
@@ -609,6 +612,7 @@ function PrepareLiveShellContent({
 }) {
   const isTemplate = Boolean(template);
   const [preview, setPreview] = useState(Boolean(template?.preview));
+  const [samples, setSamples] = useState<Map<string, string>>(() => new Map());
   const [showGuides, setShowGuides] = useState(true);
   const signers = buildLiveSigners(record.signers);
   const initialFields = renumberPrefills(buildLiveFields(record.fields));
@@ -705,7 +709,18 @@ function PrepareLiveShellContent({
     : `/envelopes/${envelopeId}/signers`;
 
   const pageCount = record.pages.length;
-  const pageFields = fields.filter((field) => field.page === activePage);
+  const previewFields =
+    preview && template
+      ? fields.map((f) =>
+          f.prefillKey && samples.has(senderVariableKey(f.prefillKey))
+            ? {
+                ...f,
+                prefillValue: samples.get(senderVariableKey(f.prefillKey)),
+              }
+            : f,
+        )
+      : fields;
+  const pageFields = previewFields.filter((field) => field.page === activePage);
   const activePageRecord =
     record.pages.find((page) => page.pageNumber === activePage) ??
     record.pages[0];
@@ -805,6 +820,7 @@ function PrepareLiveShellContent({
                   ? {
                       ...field,
                       required: false,
+                      wordAnchor: undefined,
                       prefillKey: enabled ? nextPrefill(current) : undefined,
                       prefillValue: enabled ? "" : undefined,
                       textStyle: field.textStyle ?? initialStyle("text"),
@@ -1171,6 +1187,7 @@ function PrepareLiveShellContent({
 
   function openPreview() {
     setArmedTool(null);
+    setSamples(new Map());
     setPreview(true);
     setShowGuides(true);
     setSaveError(null);
@@ -1455,7 +1472,43 @@ function PrepareLiveShellContent({
               {saveError}
             </p>
           )}
-          {template && (
+          {template && preview && senderVariables(fields).length > 0 && (
+            <section className="panel rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold">Try sample values</h2>
+                <button
+                  type="button"
+                  className="btn-quiet text-xs"
+                  onClick={() => setSamples(new Map())}
+                >
+                  Reset samples
+                </button>
+              </div>
+              <p className="mb-3 text-xs text-(--secondary)">
+                Samples only appear in this preview. Save template keeps the
+                defaults from Field settings. Turn off guides to check the
+                finished layout.
+              </p>
+              <div className="grid max-h-48 gap-3 overflow-auto sm:grid-cols-2">
+                {senderVariables(fields).map((v) => (
+                  <label className="text-xs font-semibold" key={v.key}>
+                    {v.name} · {v.count} {v.count === 1 ? "place" : "places"}
+                    <input
+                      aria-label={"Sample " + v.name}
+                      className="field-input mt-1"
+                      maxLength={5000}
+                      placeholder="Preview only"
+                      value={samples.get(v.key) ?? v.value}
+                      onChange={(e) =>
+                        setSamples(new Map(samples).set(v.key, e.target.value))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+            </section>
+          )}
+          {template && !preview && (
             <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
               Double-click a blue box to edit sender text. Saved values become
               reusable defaults. Leave personal details blank until you use the

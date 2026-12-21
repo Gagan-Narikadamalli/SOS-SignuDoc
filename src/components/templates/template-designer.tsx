@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { mergeWordFields, type WordBox } from "@/lib/word-prefills";
+import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { normalizeSigningSteps } from "@/lib/signing-steps";
@@ -85,7 +86,80 @@ export function TemplateDesigner({
   const [documentSource, setDocumentSource] = useState(
     existing?.documentSource ?? "",
   );
-  const [writing, setWriting] = useState<"new" | "edit" | File>();
+  const [writing, setWriting] = useState<"new" | "edit" | "pdf" | File>();
+  const [original, setOriginal] = useState<File>();
+  const [conversion, setConversion] =
+    useState<Awaited<ReturnType<typeof import("./import-pdf").importPdf>>>();
+  const [progress, setProgress] = useState("");
+  const conversionRef = useRef<AbortController | null>(null);
+  useEffect(() => () => conversionRef.current?.abort(), []);
+  function keepPdf(pdf: File) {
+    conversionRef.current?.abort();
+    setProgress("");
+    setWriting(undefined);
+    if (existing) {
+      setOriginal(undefined);
+      setConversion(undefined);
+      setError("");
+      return;
+    }
+    setFile(pdf);
+    setOriginal(pdf);
+    setDocumentSource("");
+    setConversion(undefined);
+    if (pdf !== file) setWorkingFields([]);
+    setError("");
+    setName((current) => current.trim() || pdf.name.slice(0, -4).slice(0, 160));
+  }
+  async function openSavedPdf() {
+    if (!existing) return;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/templates/" + existing.id, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw Error();
+      const pdf = new File([await response.blob()], existing.name + ".pdf", {
+        type: "application/pdf",
+      });
+      if (pdf.size > MAX_UPLOAD_SIZE_BYTES) throw Error();
+      await convertPdf(pdf);
+    } catch {
+      setError(
+        "Couldn't open the saved PDF. Reload the template and try again.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+  async function convertPdf(pdf: File) {
+    conversionRef.current?.abort();
+    const controller = new AbortController();
+    conversionRef.current = controller;
+    setOriginal(pdf);
+    setConversion(undefined);
+    setError("");
+    setProgress("Opening PDF…");
+    try {
+      const { importPdf } = await import("./import-pdf");
+      if (controller.signal.aborted) return;
+      const result = await importPdf(pdf, controller.signal, setProgress);
+      if (controller.signal.aborted) return;
+      setConversion(result);
+      setWriting("pdf");
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      const problem = reason instanceof Error ? reason.message : "";
+      setError(
+        problem.includes("original") || problem.includes("selectable")
+          ? problem
+          : "Unable to convert this PDF. Try an unlocked PDF or use its original layout.",
+      );
+    } finally {
+      if (!controller.signal.aborted) setProgress("");
+    }
+  }
   const [removing, setRemoving] = useState<string>();
   const [destination, setDestination] = useState("");
   const [workingFields, setWorkingFields] = useState<FieldPlacement[]>(
@@ -227,19 +301,67 @@ export function TemplateDesigner({
     router.refresh();
   }
 
+  if (progress && original)
+    return (
+      <main className="mx-auto mt-24 max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-8">
+        <h1 className="text-xl font-bold">PDF to Word</h1>
+        <p className="truncate">{original.name}</p>
+        <p role="status">{progress}</p>
+        <button
+          type="button"
+          className="btn-quiet"
+          onClick={() => keepPdf(original)}
+        >
+          Use original PDF instead
+        </button>
+        <button
+          type="button"
+          className="btn-quiet"
+          onClick={() => {
+            conversionRef.current?.abort();
+            setProgress("");
+            setOriginal(undefined);
+          }}
+        >
+          Cancel
+        </button>
+      </main>
+    );
   if (writing)
     return (
       <WordProcessor
-        initial={writing === "edit" ? documentSource : undefined}
+        initial={
+          writing === "edit"
+            ? documentSource
+            : writing === "pdf"
+              ? conversion?.source
+              : undefined
+        }
+        conversion={
+          writing === "pdf" && original && conversion
+            ? {
+                file: original,
+                fonts: conversion.fonts,
+                pages: conversion.pages,
+                scanned: conversion.scanned,
+                useOriginal: () => keepPdf(original),
+              }
+            : undefined
+        }
         upload={writing instanceof File ? writing : undefined}
         title={
           writing instanceof File
             ? writing.name.replace(/\.docx$/i, "").slice(0, 160)
-            : name
+            : writing === "pdf" && !name.trim()
+              ? original!.name.slice(0, -4).slice(0, 160)
+              : name
         }
         cancel={() => setWriting(undefined)}
-        done={(pdf, source, title, pages) => {
-          const reset = writing !== "edit" && workingFields.length > 0;
+        done={(pdf, source, title, pages, boxes) => {
+          const reset =
+            writing !== "edit" &&
+            !(writing === "pdf" && (existing || original === file)) &&
+            workingFields.length > 0;
           const missing = workingFields.filter((f) => f.page > pages).length;
           if (
             reset &&
@@ -254,14 +376,24 @@ export function TemplateDesigner({
             !confirm("Remove " + missing + " fields on deleted pages?")
           )
             return;
-          if (reset || missing)
-            setWorkingFields(
-              reset
-                ? []
-                : renumberPrefills(
-                    workingFields.filter((f) => f.page <= pages),
-                  ),
-            );
+          const prior: WordBox[] =
+            writing === "edit" && documentSource
+              ? (JSON.parse(documentSource).wordBoxes ?? [])
+              : [];
+          const signer = roles.find((r) => r.kind !== "approver");
+          if (!signer && boxes.length)
+            throw Error("Add a signer role before placing sender fields.");
+          const updated = mergeWordFields(
+            reset
+              ? []
+              : workingFields.filter((f) => f.wordAnchor || f.page <= pages),
+            boxes,
+            signer?.id ?? "",
+            prior,
+          );
+          setWorkingFields(renumberPrefills(updated));
+          setOriginal(undefined);
+          setConversion(undefined);
           setFile(pdf);
           setDocumentSource(source);
           setName(title);
@@ -271,6 +403,67 @@ export function TemplateDesigner({
       />
     );
 
+  if (!existing && original && original !== file)
+    return (
+      <main className="mx-auto mt-14 max-w-2xl space-y-5 rounded-2xl border border-(--border-strong) bg-white p-7 shadow-sm">
+        <p className="section-eyebrow">1 of 3 · Document</p>
+        <h1 className="text-2xl font-extrabold">
+          How would you like to open this PDF?
+        </h1>
+        <p className="break-words text-sm text-(--secondary)">
+          {original.name}
+        </p>
+        {error && (
+          <p
+            role="alert"
+            className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+          >
+            {error}
+          </p>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            aria-label="Keep as PDF"
+            className="cursor-pointer space-y-2 rounded-xl border border-(--border-strong) p-5 text-left hover:border-(--accent) hover:bg-indigo-50"
+            onClick={() => keepPdf(original)}
+          >
+            <FileUp className="text-(--accent)" />
+            <strong className="block">Keep as PDF</strong>
+            <span className="block text-sm">
+              Preserve every page exactly. Add sender text, signatures, dates
+              and other fields over the original.
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label="Open as Word"
+            className="cursor-pointer space-y-2 rounded-xl border border-(--border-strong) p-5 text-left hover:border-(--accent) hover:bg-indigo-50"
+            onClick={() =>
+              conversion ? setWriting("pdf") : void convertPdf(original)
+            }
+          >
+            <FilePenLine className="text-(--accent)" />
+            <strong className="block">Open as Word</strong>
+            <span className="block text-sm">
+              Edit selectable text and insert reusable fields. Fonts and spacing
+              may change. Compare before saving.
+            </span>
+          </button>
+        </div>
+        <button
+          className="btn-quiet"
+          type="button"
+          onClick={() => {
+            setOriginal(undefined);
+            setConversion(undefined);
+            setError("");
+          }}
+        >
+          Cancel
+        </button>
+      </main>
+    );
   if (editing && record)
     return (
       <PrepareLiveShell
@@ -333,6 +526,8 @@ export function TemplateDesigner({
               <strong>Upload a document</strong>
               <span className="text-sm text-(--secondary)">
                 PDF or Word (.docx) · Up to 20 MB
+                <br />
+                Keep the PDF layout or edit the text in Word.
               </span>
               <input
                 type="file"
@@ -359,12 +554,9 @@ export function TemplateDesigner({
                     !confirm("Replace the document and clear its fields?")
                   )
                     return;
-                  setDocumentSource("");
-                  setWorkingFields([]);
+                  setOriginal(next);
                   setError("");
-                  setFile(next);
-                  if (!name.trim())
-                    setName(next.name.slice(0, -4).slice(0, 160));
+                  setConversion(undefined);
                 }}
               />
             </label>
@@ -388,6 +580,17 @@ export function TemplateDesigner({
                 ? (name.trim() || "Untitled document") + " · Editable"
                 : (file?.name ?? existing?.name)}
             </span>
+            {!documentSource && (file || existing) && (
+              <button
+                className="btn-quiet"
+                type="button"
+                onClick={() =>
+                  file ? void convertPdf(file) : void openSavedPdf()
+                }
+              >
+                Open as Word
+              </button>
+            )}
             {documentSource && (
               <button
                 type="button"

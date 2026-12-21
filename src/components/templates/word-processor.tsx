@@ -52,14 +52,29 @@ import {
 import { MAX_UPLOAD_SIZE_BYTES, MAX_PDF_PAGES } from "@/lib/types/domain";
 import { FontPicker } from "@/components/ui/font-picker";
 import { bundledFonts, bundledFamily } from "@/lib/document-fonts";
+import { PdfPageCanvas } from "@/components/envelopes/pdf-page-canvas";
+import { prepareWordFields, type WordBox } from "@/lib/word-prefills";
 import styles from "./word-processor.module.css";
 
 type Props = {
   initial?: string;
+  conversion?: {
+    file: File;
+    fonts: string[];
+    pages: number;
+    scanned: number;
+    useOriginal: () => void;
+  };
   upload?: File;
   title: string;
   cancel: () => void;
-  done: (file: File, source: string, title: string, pages: number) => void;
+  done: (
+    file: File,
+    source: string,
+    title: string,
+    pages: number,
+    boxes: WordBox[],
+  ) => void;
 };
 async function loadFamily(name: string) {
   if (!bundledFonts.some((f) => f === name)) return;
@@ -111,7 +126,7 @@ function layout(o: IEditorOption): IEditorOption {
     width,
     height,
     margins,
-    paperDirection,
+    paperDirection: paperDirection ?? PaperDirection.VERTICAL,
     pageNumber,
     header,
     footer,
@@ -133,7 +148,8 @@ async function makeDocument(editor: Editor) {
   c.executeSearch(null);
   c.executeSetZone(EditorZone.MAIN);
   const { data, options } = c.getValue();
-  const source = JSON.stringify({ data, options: layout(options) });
+  const { markers, printData } = prepareWordFields({ data, options });
+  let source = JSON.stringify({ data, options: layout(options) });
   if (new Blob([JSON.stringify(source)]).size > 3000000)
     throw Error(
       "The editable document exceeds 3 MB. Reduce large images or upload a PDF.",
@@ -142,10 +158,30 @@ async function makeDocument(editor: Editor) {
   await document.fonts.ready;
   const zoom = options.scale ?? 1;
   c.executePageScale(1);
+  const host = document.createElement("div");
+  let copy: Editor | undefined;
   try {
+    if (markers.length) {
+      host.style.cssText =
+        "position:fixed;left:-20000px;top:0;pointer-events:none";
+      document.body.append(host);
+      copy = new Editor(host, structuredClone(printData), {
+        ...layout(options),
+        mode: EditorMode.PRINT,
+        locale: "en",
+        maxSize: 96,
+        scale: 1,
+      });
+    }
+    const printer = copy?.command ?? c;
+    const sizes: { width: number; height: number }[] = [];
+
     const { PDFDocument } = await import("pdf-lib");
     const pdf = await PDFDocument.create();
-    const pages = await c.getImage({ pixelRatio: 2, mode: EditorMode.PRINT });
+    const pages = await printer.getImage({
+      pixelRatio: 2,
+      mode: EditorMode.PRINT,
+    });
     if (pages.length > MAX_PDF_PAGES)
       throw Error("Use up to " + MAX_PDF_PAGES + " pages.");
     for (const url of pages) {
@@ -153,10 +189,60 @@ async function makeDocument(editor: Editor) {
       const image = await pdf.embedPng(url);
       const width = (image.width * 72) / 192,
         height = (image.height * 72) / 192;
+      sizes.push({ width: image.width / 2, height: image.height / 2 });
       pdf
         .addPage([width, height])
         .drawImage(image, { x: 0, y: 0, width, height });
     }
+    const occurrences = new Map<
+      string,
+      NonNullable<ReturnType<typeof printer.getKeywordContext>>
+    >();
+    const boxes: WordBox[] = markers.map(({ token, ...marker }) => {
+      const key = token.toLowerCase();
+      if (!occurrences.has(key))
+        occurrences.set(key, printer.getKeywordContext(token) ?? []);
+      const match = occurrences.get(key)!.shift();
+      if (
+        !match ||
+        match.startPosition.pageNo !== match.endPosition.pageNo ||
+        match.startPosition.rowNo !== match.endPosition.rowNo
+      )
+        throw Error(
+          "Keep " +
+            token +
+            " on one line of body text. Shorten its name or move it.",
+        );
+      const { startPosition: start, endPosition: end } = match;
+      const { width: w, height: h } = sizes[start.pageNo]!;
+      const size = marker.textStyle.size / 0.75,
+        height = size * 1.38 + 1,
+        padding = Math.max(2 / 0.75, height * 0.12);
+      const left = Math.max(0, start.coordinate.leftTop[0]! - padding);
+      const top = Math.max(
+        0,
+        Math.min(
+          h - height,
+          start.coordinate.leftTop[1]! + start.ascent - height / 2 - 0.3 * size,
+        ),
+      );
+      const right = Math.min(w, end.coordinate.rightTop[0]! + padding);
+      return {
+        ...marker,
+        page: start.pageNo + 1,
+        x: left / w,
+        y: top / h,
+        width: (right - left) / w,
+        height: height / h,
+      };
+    });
+    source = JSON.stringify({
+      data,
+      options: layout(options),
+      wordBoxes: boxes,
+    });
+    if (new Blob([JSON.stringify(source)]).size > 3000000)
+      throw Error("Reduce the images or fields to fit the 3 MB editor limit.");
     const bytes = await pdf.save();
     if (bytes.byteLength > MAX_UPLOAD_SIZE_BYTES)
       throw Error("The PDF exceeds 20 MB. Reduce its images or length.");
@@ -166,19 +252,31 @@ async function makeDocument(editor: Editor) {
       }),
       source,
       count: pages.length,
+      boxes,
     };
   } finally {
+    copy?.destroy();
+    host.remove();
     c.executePageScale(zoom);
   }
 }
 
 export default function WordProcessor({
   initial,
+  conversion,
   upload,
   title,
   cancel,
   done,
 }: Props) {
+  const [comparison, setComparison] = useState<string>();
+  const savedZoom = useRef(1);
+  useEffect(
+    () => () => {
+      if (comparison) URL.revokeObjectURL(comparison);
+    },
+    [comparison],
+  );
   const container = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor>();
   const [name, setName] = useState(title);
@@ -236,7 +334,7 @@ export default function WordProcessor({
     const saved = initial ? (JSON.parse(initial) as IEditorResult) : undefined;
     const instance = new Editor(
       container.current,
-      saved?.data ?? { main: [{ value: "" }] },
+      { main: [{ value: "" }] },
       {
         width: 816,
         height: 1056,
@@ -307,12 +405,17 @@ export default function WordProcessor({
         if (disposed) return;
         if (!initial) await loadFamily("Arimo");
         if (disposed) return;
-        if (upload || initial) {
+        if (initial && saved) {
+          await loadUsedFonts(initial);
+          if (disposed) return;
+          c.executeSetValue(saved.data);
+        } else if (upload) {
           await loadUsedFonts(JSON.stringify(c.getValue().data));
           if (disposed) return;
           c.executeForceUpdate();
         }
         stats();
+        dirty.current = false;
         setEditor(instance);
         setBusy("");
         c.executeFocus({ position: LocationPosition.BEFORE });
@@ -435,8 +538,14 @@ export default function WordProcessor({
           onClick={() =>
             editor &&
             run("Preparing PDF…", async () => {
-              const { pdf, source, count } = await makeDocument(editor);
-              done(pdf, source, name.trim() || "Untitled document", count);
+              const { pdf, source, count, boxes } = await makeDocument(editor);
+              done(
+                pdf,
+                source,
+                name.trim() || "Untitled document",
+                count,
+                boxes,
+              );
             })
           }
         >
@@ -444,6 +553,69 @@ export default function WordProcessor({
           Use document
         </button>
       </header>
+      {conversion && (
+        <div
+          editor-component="menu"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-indigo-50 px-5 py-2 text-xs text-indigo-950"
+        >
+          <strong>
+            PDF to Word · {conversion.pages}{" "}
+            {conversion.pages === 1 ? "page" : "pages"}
+          </strong>
+          <span>
+            Check fonts and page breaks. Background artwork stays fixed.
+            {conversion.scanned > 0 && " Some pages are images."}
+          </span>
+          <details className="relative">
+            <summary className="cursor-pointer font-semibold">
+              Font matches
+            </summary>
+            <div className="absolute z-20 max-h-48 w-60 overflow-auto rounded-lg bg-white p-3 shadow-lg">
+              {conversion.fonts.map((f) => (
+                <p key={f}>{f}</p>
+              ))}
+            </div>
+          </details>
+          <button
+            className="cursor-pointer font-bold underline"
+            disabled={!c || !!busy}
+            onClick={() => {
+              if (comparison) {
+                setComparison(undefined);
+                c?.executePageScale(savedZoom.current);
+              } else {
+                savedZoom.current = zoom;
+                setComparison(URL.createObjectURL(conversion.file));
+                c?.executePageScale(
+                  Math.min(
+                    1,
+                    Math.max(
+                      0.3,
+                      (window.innerWidth / 2 - 60) /
+                        (c.getOptions().width ?? 816),
+                    ),
+                  ),
+                );
+              }
+            }}
+          >
+            {comparison ? "Hide original" : "Compare original"}
+          </button>
+          <button
+            className="cursor-pointer font-bold underline"
+            disabled={!!busy}
+            onClick={() => {
+              if (
+                !dirty.current ||
+                confirm("Discard your edits and use the original PDF?")
+              )
+                conversion.useOriginal();
+            }}
+          >
+            Use original PDF
+          </button>
+        </div>
+      )}
       <div
         editor-component="menu"
         className={styles.ribbon}
@@ -470,6 +642,54 @@ export default function WordProcessor({
         </nav>
         {c && editor && (
           <fieldset className={styles.tools} disabled={!!busy}>
+            {(tab === "Home" || tab === "Insert") && (
+              <>
+                {tool("Sender prefill", () => {
+                  const context = c.getRangeContext();
+                  if (
+                    !context ||
+                    context.isTable ||
+                    context.zone !== EditorZone.MAIN ||
+                    context.titleId ||
+                    context.startElement.listId
+                  ) {
+                    setError(
+                      "Click or select regular body text first. For other areas, use Add fields after editing.",
+                    );
+                    return;
+                  }
+                  const key = window
+                    .prompt(
+                      "Name this sender field. Use the same name wherever the same value belongs. Fill it when preparing each employee’s copy.",
+                      "Employee name",
+                    )
+                    ?.trim();
+                  if (!key) return;
+                  if (/[{}\r\n]/.test(key) || key.length > 100) {
+                    setError(
+                      "Use up to 100 characters without braces or line breaks.",
+                    );
+                    return;
+                  }
+                  const e =
+                    context.selectionElementList[0] ?? context.startElement;
+                  setError("");
+                  c.executeInsertElementList([
+                    {
+                      value: "{{" + key + "}}",
+                      font: e.font ?? font,
+                      size: e.size ?? style?.size,
+                      bold: e.bold,
+                      italic: e.italic,
+                      color: e.color,
+                      underline: e.underline,
+                      highlight: "#dbeafe",
+                    },
+                  ]);
+                })}
+                {divider}
+              </>
+            )}
             {tab === "Home" && (
               <>
                 {tool("Undo", () => c.executeUndo(), <Undo2 />)}
@@ -933,8 +1153,32 @@ export default function WordProcessor({
           {busy}
         </div>
       )}
-      <div id="document-scroll" className={styles.scroll} inert={!!busy}>
-        <div ref={container} className={styles.paper} />
+      <div className="flex min-h-0 flex-1">
+        {comparison && conversion && (
+          <aside className="w-1/2 overflow-auto border-r border-slate-300 bg-slate-200 px-4">
+            <div className="py-1 text-center text-xs font-semibold">
+              Original PDF · Page {Math.min(page, conversion.pages)}
+            </div>
+            <div
+              data-field-viewport
+              className="relative w-full bg-white"
+              style={{
+                aspectRatio:
+                  (c?.getOptions().width ?? 816) +
+                  "/" +
+                  (c?.getOptions().height ?? 1056),
+              }}
+            >
+              <PdfPageCanvas
+                documentUrl={comparison}
+                pageNumber={Math.min(page, conversion.pages)}
+              />
+            </div>
+          </aside>
+        )}
+        <div id="document-scroll" className={styles.scroll} inert={!!busy}>
+          <div ref={container} className={styles.paper} />
+        </div>
       </div>
       <footer className={styles.status} editor-component="footer">
         <span>

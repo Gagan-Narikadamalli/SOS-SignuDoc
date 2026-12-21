@@ -12,7 +12,13 @@ export function copyField(source: Box, page: number, id: string): Box {
     deltaX: 0,
     deltaY: page === source.page ? offset : 0,
   });
-  return { ...source, ...position, id, page };
+  return {
+    ...source,
+    ...position,
+    id,
+    page,
+    ...(source.wordAnchor ? { wordAnchor: undefined } : {}),
+  };
 }
 export const operations = [
   "Left",
