@@ -1,0 +1,491 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  Bot,
+  ChevronDown,
+  Paperclip,
+  Send,
+  Square,
+  X,
+  Check,
+  FileText,
+} from "lucide-react";
+import {
+  loadPdfJsModule,
+  PDF_JS_STANDARD_FONT_DATA_URL,
+} from "@/lib/pdfjs-client";
+import {
+  automationVariables,
+  proposalIsCurrent,
+  type AssistantChange,
+  type AssistantProposal,
+} from "@/lib/document-assistant";
+import type { SenderVariableField } from "@/lib/sender-variables";
+
+type Message = { role: "user" | "assistant"; content: string };
+type Reference = { name: string; text: string };
+
+async function readReferencePdf(file: File): Promise<Reference> {
+  if (!/\.pdf$/i.test(file.name) || file.size > 20 * 1024 * 1024)
+    throw Error("Choose a PDF up to 20 MB.");
+  const pdfjs = await loadPdfJsModule();
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    standardFontDataUrl: PDF_JS_STANDARD_FONT_DATA_URL,
+    isEvalSupported: false,
+  });
+  try {
+    const pdf = await task.promise;
+    if (pdf.numPages > 25)
+      throw Error("Use a resume or reference PDF with 25 pages or fewer.");
+    const pages: string[] = [];
+    for (let number = 1; number <= pdf.numPages; number++) {
+      const page = await pdf.getPage(number);
+      try {
+        const content = await page.getTextContent();
+        pages.push(
+          content.items
+            .map((item: { str?: string; hasEOL?: boolean }) =>
+              "str" in item
+                ? (item.str ?? "") + (item.hasEOL ? "\n" : " ")
+                : "",
+            )
+            .join(""),
+        );
+      } finally {
+        page.cleanup();
+      }
+    }
+    const text = pages.join("\n\n").trim();
+    if (!text)
+      throw Error(
+        "This PDF has no selectable text. Provide a text-based PDF or type the details in chat.",
+      );
+    if (text.length > 60000)
+      throw Error(
+        "This PDF contains too much text. Upload a shorter reference or paste the necessary details.",
+      );
+    return { name: file.name, text };
+  } finally {
+    await task.destroy();
+  }
+}
+
+export function DocumentAssistant({
+  fields,
+  scope,
+  revision,
+  disabled,
+  onApply,
+}: {
+  fields: readonly SenderVariableField[];
+  scope: { kind: "template" | "draft"; id: string };
+  revision?: number;
+  disabled?: boolean;
+  onApply: (changes: readonly AssistantChange[]) => void;
+}) {
+  const variables = automationVariables(fields);
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState("");
+  const [history, setHistory] = useState<Message[]>([]);
+  const [proposal, setProposal] = useState<AssistantProposal | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [reference, setReference] = useState<Reference | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [problem, setProblem] = useState("");
+  const requestRef = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
+
+  useEffect(() => () => requestRef.current?.abort(), []);
+  useEffect(() => {
+    if (open)
+      messages.current?.scrollTo({ top: messages.current.scrollHeight });
+  }, [open, history, proposal, busy, problem]);
+
+  async function send(text: string, attachment = reference) {
+    const prompt = text.trim();
+    if (!prompt || requestRef.current || disabled || !variables.length) return;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    setBusy(true);
+    setMessage("");
+    setProblem("");
+    setProposal(null);
+    setSelected(new Set());
+    const prior = history.slice(-10);
+    setHistory((previous) => [
+      ...previous.slice(-19),
+      { role: "user", content: prompt },
+    ]);
+    try {
+      const response = await fetch("/api/document-assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          scope,
+          revision,
+          values: variables.map(({ key, value }) => ({ key, value })),
+          history: prior,
+          prompt,
+          referenceText: attachment?.text,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      if (!response.ok || !data?.message || !Array.isArray(data.changes))
+        throw Error(data?.error ?? "The assistant did not respond. Try again.");
+      setHistory((previous) => [
+        ...previous.slice(-19),
+        { role: "assistant", content: data.message },
+      ]);
+      setProposal(data);
+      setSelected(
+        new Set(data.changes.map((change: AssistantChange) => change.key)),
+      );
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setProblem(
+          error instanceof Error
+            ? error.message
+            : "Unable to reach the assistant.",
+        );
+        setMessage(prompt);
+      }
+    } finally {
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  async function attach(file: File) {
+    setReading(true);
+    setProblem("");
+    try {
+      const next = await readReferencePdf(file);
+      setReference(next);
+      await send(
+        "Read this reference PDF and propose updates for the saved sender fields that are supported by the information. Ask about missing or ambiguous offer details.",
+        next,
+      );
+    } catch (error) {
+      setProblem(
+        error instanceof Error ? error.message : "Could not read this PDF.",
+      );
+    } finally {
+      setReading(false);
+    }
+  }
+
+  function apply() {
+    const changes =
+      proposal?.changes.filter((change) => selected.has(change.key)) ?? [];
+    if (!changes.length || disabled || busy) return;
+    if (!proposalIsCurrent(changes, fields)) {
+      setProblem(
+        "Some fields were edited after this suggestion. Ask again to review the latest values.",
+      );
+      return;
+    }
+    onApply(changes);
+    setHistory((prior) => [
+      ...prior.slice(-19),
+      {
+        role: "assistant",
+        content:
+          "Applied " +
+          changes.length +
+          (changes.length === 1 ? " named field." : " named fields.") +
+          " Review the updated document. You can undo this batch.",
+      },
+    ]);
+    setProposal(null);
+    setSelected(new Set());
+    setProblem("");
+  }
+
+  return (
+    <div className="fixed right-3 bottom-4 z-40 sm:right-6 sm:bottom-6">
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full bg-(--accent) px-5 py-3 text-sm font-bold text-white shadow-xl"
+          aria-label="Open document assistant"
+        >
+          <Bot className="size-5" /> Document assistant
+        </button>
+      ) : (
+        <section
+          aria-label="Document assistant"
+          className="flex max-h-[min(76dvh,680px)] w-[min(410px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-(--border-strong) bg-white text-(--fg) shadow-2xl"
+        >
+          <header className="flex items-center gap-3 border-b border-(--border-strong) bg-(--page) px-4 py-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--accent-softer) text-(--accent-ink)">
+              <Bot className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-extrabold">Document assistant</h2>
+              <p className="text-xs text-(--secondary)">
+                {variables.length} named sender{" "}
+                {variables.length === 1 ? "field" : "fields"} · this{" "}
+                {scope.kind === "template" ? "copy" : "draft"}
+              </p>
+            </div>
+            <button
+              aria-label="Minimize assistant"
+              title="Minimize"
+              type="button"
+              onClick={() => setOpen(false)}
+              className="btn-quiet"
+            >
+              <ChevronDown className="size-5" />
+            </button>
+          </header>
+          <div
+            ref={messages}
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+            aria-live="polite"
+          >
+            <div className="rounded-xl bg-(--page) p-3 text-sm leading-5">
+              {variables.length
+                ? "I can update your saved sender fields. Tell me what to change, or attach a resume to suggest matching values. Every change is reviewed before it is applied."
+                : "No named sender fields yet. In the field editor, select a sender prefill, save a meaningful field name, and save the template or draft. Unnamed boxes and signer fields are not automated."}
+            </div>
+            {!!variables.length && (
+              <details
+                className="rounded-xl border border-(--border-strong) p-3"
+                open={history.length === 0 ? true : undefined}
+              >
+                <summary className="cursor-pointer text-xs font-bold">
+                  Available fields and current values
+                </summary>
+                <ol className="mt-2 max-h-52 divide-y divide-slate-100 overflow-y-auto">
+                  {variables.map((v, index) => (
+                    <li key={v.key} className="py-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMessage("Change " + v.name + " to ");
+                          input.current?.focus();
+                        }}
+                        className="w-full cursor-pointer text-left"
+                        disabled={busy || disabled}
+                      >
+                        <span className="font-bold text-(--accent-ink)">
+                          {index + 1}. {v.name}
+                        </span>
+                        <span className="ml-1 text-(--secondary)">
+                          {v.count > 1 ? "· " + v.count + " linked" : ""}
+                        </span>
+                        <span className="mt-1 block max-h-14 overflow-hidden whitespace-pre-wrap break-words text-(--secondary)">
+                          {v.value || "Not filled"}{" "}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            {history.map((item, index) => (
+              <div
+                key={index}
+                className={
+                  "whitespace-pre-wrap break-words rounded-xl px-3 py-2.5 text-sm leading-5 " +
+                  (item.role === "user"
+                    ? "ml-8 bg-(--accent-softer)"
+                    : "mr-4 bg-slate-100")
+                }
+              >
+                {item.content}
+              </div>
+            ))}
+            {busy && (
+              <p
+                className="text-xs font-semibold text-(--secondary)"
+                role="status"
+              >
+                Preparing suggestions…
+              </p>
+            )}
+            {!!proposal?.changes.length && (
+              <section
+                aria-label="Review proposed field changes"
+                className="space-y-2 rounded-xl border border-(--border-strong) p-3"
+              >
+                <h3 className="text-sm font-bold">Review proposed changes</h3>
+                {proposal.changes.map((change) => (
+                  <label
+                    key={change.key}
+                    className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 p-2.5 text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-1 accent-(--accent)"
+                      checked={selected.has(change.key)}
+                      onChange={(event) =>
+                        setSelected((prior) => {
+                          const next = new Set(prior);
+                          if (event.target.checked) next.add(change.key);
+                          else next.delete(change.key);
+                          return next;
+                        })
+                      }
+                    />
+                    <span className="min-w-0 flex-1 space-y-1">
+                      <strong className="block">{change.name}</strong>
+                      <span className="block whitespace-pre-wrap break-words text-(--secondary)">
+                        Current: {change.previous || "(blank)"}
+                      </span>
+                      <span className="block whitespace-pre-wrap break-words font-semibold text-emerald-800">
+                        New: {change.value || "(blank)"}
+                      </span>
+                      <span className="block text-(--secondary)">
+                        {change.reason}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    className="btn-quiet text-xs"
+                    type="button"
+                    onClick={() => {
+                      setProposal(null);
+                      setSelected(new Set());
+                    }}
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    className="ml-auto flex cursor-pointer items-center gap-1 rounded-lg bg-(--accent) px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                    disabled={!selected.size || !!disabled || busy}
+                    onClick={apply}
+                  >
+                    <Check className="size-4" /> Apply {selected.size}{" "}
+                    {selected.size === 1 ? "change" : "changes"}
+                  </button>
+                </div>
+              </section>
+            )}
+            {problem && (
+              <p
+                className="notice notice-danger whitespace-pre-wrap text-xs"
+                role="alert"
+              >
+                {problem}
+              </p>
+            )}
+          </div>
+          <footer className="space-y-2 border-t border-(--border-strong) p-3">
+            {disabled && (
+              <p className="text-xs text-(--secondary)">
+                Wait for the document to finish saving before using the
+                assistant.
+              </p>
+            )}
+            {reference && (
+              <div className="flex items-center gap-2 rounded-lg bg-(--page) p-2 text-xs">
+                <FileText className="size-4 shrink-0" />
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  title={reference.name}
+                >
+                  {reference.name}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Remove reference PDF"
+                  disabled={busy || reading}
+                  className="btn-quiet"
+                  onClick={() => setReference(null)}
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
+            <textarea
+              ref={input}
+              rows={2}
+              maxLength={8000}
+              className="field-input w-full resize-none text-sm"
+              aria-label="Message document assistant"
+              placeholder="Change Name to Student, set Pay to $22/hour…"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              disabled={!variables.length || disabled || busy || reading}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  void send(message);
+                }
+              }}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                className="sr-only"
+                ref={fileInput}
+                aria-label="Attach reference PDF"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void attach(file);
+                }}
+              />
+              <button
+                type="button"
+                className="btn-quiet flex items-center gap-1 text-xs"
+                disabled={!variables.length || busy || reading || disabled}
+                onClick={() => fileInput.current?.click()}
+              >
+                <Paperclip className="size-4" />
+                {reading ? "Reading PDF…" : "Attach PDF"}
+              </button>
+              {busy ? (
+                <button
+                  type="button"
+                  className="btn-quiet flex items-center gap-1 text-xs"
+                  onClick={() => {
+                    requestRef.current?.abort();
+                    setProblem("Stopped. No fields were changed.");
+                  }}
+                >
+                  <Square className="size-3" /> Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="flex cursor-pointer items-center gap-1 rounded-lg bg-(--accent) px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                  disabled={
+                    !message.trim() || !variables.length || disabled || reading
+                  }
+                  onClick={() => void send(message)}
+                >
+                  <Send className="size-4" /> Send
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] leading-4 text-(--secondary)">
+              Messages, named values and attached PDF text are sent to OpenAI.
+              Attach only information you are authorized to share. Nothing is
+              signed or sent automatically.
+            </p>
+          </footer>
+        </section>
+      )}
+    </div>
+  );
+}

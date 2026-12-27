@@ -83,7 +83,7 @@ export function TemplateDesigner({
   const [record, setRecord] = useState<PrepareEnvelopeData>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [editing, setEditing] = useState(Boolean(existing && preview));
+  const [editing, setEditing] = useState(Boolean(existing));
   const [documentSource, setDocumentSource] = useState(
     existing?.documentSource ?? "",
   );
@@ -659,9 +659,16 @@ export function TemplateDesigner({
         </label>
         <fieldset className="space-y-3">
           <legend className="font-bold">Recipient roles</legend>
+          <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+            <strong>Sender / Manager (you)</strong>
+            <p className="mt-1 text-xs">
+              This preparation role fills sender values before inviting
+              recipients. It does not require a separate signing invitation.
+            </p>
+          </div>
           <p className="text-sm text-(--secondary)">
-            Use a role like Employee or Manager. You’ll enter names and email
-            addresses when you use the template.
+            Use a role like Employee or Manager for people who must sign. You’ll
+            enter names and email addresses when you use the template.
           </p>
           {roles.map((role, index) => (
             <div className="flex items-center gap-2" key={role.id}>

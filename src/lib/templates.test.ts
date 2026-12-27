@@ -53,6 +53,31 @@ test("a template with no signature field cannot be sent", () => {
   assert.equal(describeUnsendableTemplate([role], [signatureField()]), null);
 });
 
+test("a personalized template can reach review when sender values and signatures are ready, but bulk use stays blocked", () => {
+  const prefill = {
+    ...signatureField(),
+    required: false,
+    type: "text",
+    y: 0.2,
+    prefillKey: "Employee name",
+    prefillValue: "Student",
+  };
+  const fields = [signatureField(), prefill];
+  assert.match(describeUnsendableTemplate([role], fields) ?? "", /CSV bulk/);
+  assert.equal(
+    describeUnsendableTemplate([role], fields, { allowSenderVariables: true }),
+    null,
+  );
+  assert.match(
+    describeUnsendableTemplate(
+      [role],
+      [signatureField(), { ...prefill, prefillValue: "" }],
+      { allowSenderVariables: true },
+    ) ?? "",
+    /Fill the sender variable/,
+  );
+});
+
 test("a dropdown with fewer than two choices cannot be sent", () => {
   assert.match(
     describeUnsendableTemplate(

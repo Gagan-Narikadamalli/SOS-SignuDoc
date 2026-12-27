@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { isNamedSenderVariable } from "@/lib/document-assistant";
 import { senderVariableKey, senderVariables } from "@/lib/sender-variables";
 import type { FieldPlacement } from "@/lib/schemas/field";
 
@@ -33,14 +34,14 @@ export function SenderFieldList({
     <section className="min-w-0 space-y-3">
       <div className="flex items-center justify-between gap-1">
         <h2 className="text-sm font-extrabold">
-          {template ? "Sender defaults" : "Your fields"}
+          {template ? "Sender defaults" : "Personalize sender fields"}
         </h2>
         <span className="pill bg-sky-50 text-sky-800">{groups.length}</span>
       </div>
       <p className="text-xs leading-5 text-(--secondary)">
         {template
-          ? "Defaults are saved in the template. Use the same variable name to link fields."
-          : "Edit once to update every linked box in this copy."}
+          ? "Defaults are saved in the template. Save a descriptive name in Field settings to enable AI and link matching names."
+          : "Edit any value once to update its linked boxes. Only named fields are eligible for AI."}
       </p>
       {groups.length > 4 && !query && (
         <input
@@ -72,6 +73,9 @@ export function SenderFieldList({
           >
             <label className="block text-[13px] font-bold wrap-anywhere">
               {label}
+              <span className="ml-1.5 rounded bg-(--page) px-1 py-0.5 text-[10px] font-semibold text-(--secondary)">
+                {isNamedSenderVariable(g.name) ? "Named" : "Manual"}
+              </span>
               <textarea
                 aria-label={label}
                 data-sender-key={g.key}

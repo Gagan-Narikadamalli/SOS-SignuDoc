@@ -1047,6 +1047,12 @@ test("personalization links sender fields in one draft and rejects stale or unau
     { statusCode: 400 },
   );
   const made = await make({});
+  assert.equal(made.redirectPath, `/envelopes/${made.envelopeId}/review`);
+  const unfinished = await make({ values: [{ name: "NAME", value: "" }] });
+  assert.equal(
+    unfinished.redirectPath,
+    `/envelopes/${unfinished.envelopeId}/prepare`,
+  );
   const copy = await getPrepareEnvelopeDataForUser(owner, made.envelopeId, {
     database,
   });

@@ -1,4 +1,7 @@
-import { senderVariableKey } from "./sender-variables.ts";
+import {
+  senderVariableKey,
+  senderVariableProblem,
+} from "./sender-variables.ts";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -256,6 +259,7 @@ export type TemplateForBulkSend = UseTemplateData & {
 export function describeUnsendableTemplate(
   roles: readonly TemplateRole[],
   fields: unknown,
+  { allowSenderVariables = false }: { allowSenderVariables?: boolean } = {},
 ): string | null {
   if (roles.length === 0) {
     return "Add signers and place fields before sending this envelope.";
@@ -267,8 +271,12 @@ export function describeUnsendableTemplate(
     return UNUSABLE_TEMPLATE_MESSAGE;
   }
 
-  if (parsed.data.some((field) => field.prefillKey))
-    return "This template has sender variables. Use template to fill them individually; CSV bulk sending does not yet support sender variables.";
+  if (parsed.data.some((field) => field.prefillKey)) {
+    if (!allowSenderVariables)
+      return "This template has sender variables. Use template to fill them individually; CSV bulk sending does not yet support sender variables.";
+    const senderProblem = senderVariableProblem(parsed.data);
+    if (senderProblem) return senderProblem;
+  }
 
   if (parsed.data.length === 0) {
     return "Add signers and place fields before sending this envelope.";
@@ -825,7 +833,7 @@ export async function createDraftFromTemplate(
     envelopeId,
     // Everything is already in place, so the sender lands where they can
     // check it and send. The earlier steps are one click back.
-    redirectPath: `/envelopes/${envelopeId}/${describeUnsendableTemplate(roles.data, fields.data) ? "prepare" : "review"}`,
+    redirectPath: `/envelopes/${envelopeId}/${describeUnsendableTemplate(roles.data, draftFields, { allowSenderVariables: true }) ? "prepare" : "review"}`,
   };
 }
 

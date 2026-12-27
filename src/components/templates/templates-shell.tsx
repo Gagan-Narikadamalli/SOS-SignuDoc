@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Eye, Plus } from "lucide-react";
+import { Eye, Plus, Search, CopyPlus, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 import { renderPdfThumbnail } from "@/lib/pdf-thumbnail";
@@ -36,19 +36,25 @@ export function TemplatesShell({
   const [filter, setFilter] = useState("");
   const [copying, setCopying] = useState<string>();
   const [copyError, setCopyError] = useState("");
+  const [pendingCopy, setPendingCopy] = useState<TemplateListItem | null>(null);
+  const [copyName, setCopyName] = useState("");
+  const [sort, setSort] = useState("recent");
   const shown = templates.filter((t) =>
     [t.name, ...t.roleNames].some((value) =>
       value.toLowerCase().includes(filter.trim().toLowerCase()),
     ),
   );
-  async function copyTemplate(template: TemplateListItem) {
-    const name = window
-      .prompt(
-        "Name the new template. It will have its own document, roles and fields.",
-        ("Copy of " + template.name).slice(0, 160),
-      )
-      ?.trim();
-    if (!name || copying) return;
+  if (sort === "name") shown.sort((a, b) => a.name.localeCompare(b.name));
+  if (sort === "name-desc") shown.sort((a, b) => b.name.localeCompare(a.name));
+  function openCopy(template: TemplateListItem) {
+    setCopyError("");
+    setCopyName(("Copy of " + template.name).slice(0, 160));
+    setPendingCopy(template);
+  }
+  async function copyTemplate() {
+    const template = pendingCopy;
+    const name = copyName.trim();
+    if (!template || !name || copying) return;
     setCopying(template.id);
     setCopyError("");
     try {
@@ -63,6 +69,7 @@ export function TemplatesShell({
         return;
       }
       setFilter("");
+      setPendingCopy(null);
       router.push("/templates/" + data.id + "/edit");
       router.refresh();
     } catch {
@@ -149,16 +156,36 @@ export function TemplatesShell({
       />
 
       {templates.length > 0 && (
-        <input
-          className="field-input max-w-md"
-          aria-label="Search templates"
-          type="search"
-          placeholder="Search by template or role"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+        <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <label className="relative min-w-[14rem] flex-1 sm:max-w-md">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-(--secondary)" />
+            <input
+              className="field-input w-full pl-9"
+              aria-label="Search templates"
+              type="search"
+              placeholder="Search templates or recipient roles"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs text-(--secondary)" role="status">
+              {shown.length} of {templates.length} templates
+            </span>
+            <select
+              aria-label="Sort templates"
+              className="field-input w-auto"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+            >
+              <option value="recent">Most recent</option>
+              <option value="name">Name A–Z</option>
+              <option value="name-desc">Name Z–A</option>
+            </select>
+          </div>
+        </div>
       )}
-      {copyError && (
+      {copyError && !pendingCopy && (
         <p role="alert" className="notice notice-danger">
           {copyError}
         </p>
@@ -246,15 +273,16 @@ export function TemplatesShell({
                     className="btn-quiet min-h-11 px-3"
                     href={`/templates/${template.id}/edit`}
                   >
-                    Edit
+                    <Pencil className="size-4" /> Edit template
                   </Link>
                   <button
                     type="button"
                     className="btn-quiet min-h-11 px-3"
                     disabled={!!copying}
-                    onClick={() => void copyTemplate(template)}
+                    onClick={() => openCopy(template)}
+                    aria-label={`Create template copy of ${template.name}`}
                   >
-                    {copying === template.id ? "Copying…" : "Duplicate"}
+                    <CopyPlus className="size-4" /> Copy template
                   </button>
                   <button
                     aria-label={`Delete the template ${template.name}`}
@@ -285,6 +313,72 @@ export function TemplatesShell({
             ))}
           </ul>
         </section>
+      )}
+
+      {pendingCopy && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !copying) setPendingCopy(null);
+          }}
+        >
+          <DialogContent className="max-w-md sm:p-7">
+            <DialogHeader>
+              <DialogTitle>Create template copy</DialogTitle>
+              <DialogDescription>
+                Create an independent reusable copy of “{pendingCopy.name}”. Its
+                document, named fields and roles will be preserved; changes
+                won’t affect the original.
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void copyTemplate();
+              }}
+            >
+              <label className="grid gap-2 text-sm font-semibold">
+                Copy name
+                <input
+                  aria-label="Copy name"
+                  className="field-input"
+                  maxLength={160}
+                  required
+                  value={copyName}
+                  disabled={!!copying}
+                  onChange={(event) => setCopyName(event.target.value)}
+                />
+              </label>
+              {copyError && (
+                <p role="alert" className="notice notice-danger text-sm">
+                  {copyError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <ShellButton
+                  variant="secondary"
+                  disabled={!!copying}
+                  onClick={() => setPendingCopy(null)}
+                >
+                  Cancel
+                </ShellButton>
+                <ShellButton
+                  type="submit"
+                  loading={!!copying}
+                  disabled={!copyName.trim()}
+                >
+                  {copying ? "Creating…" : "Create copy"}
+                </ShellButton>
+              </div>
+            </form>
+            <p className="text-xs text-(--secondary)">
+              To prepare an employee’s separate document instead, choose Use
+              template. You can name that draft, personalize its values and add
+              recipients.
+            </p>
+          </DialogContent>
+        </Dialog>
       )}
 
       {pendingDelete ? (

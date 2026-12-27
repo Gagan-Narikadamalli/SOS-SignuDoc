@@ -22,6 +22,7 @@ import {
 } from "@/components/envelopes/pdf-page-canvas";
 import { PageRail, type Paper } from "@/components/envelopes/page-rail";
 import { SenderFieldList } from "@/components/envelopes/sender-field-list";
+import { DocumentAssistant } from "@/components/envelopes/document-assistant";
 import { BoxText, initialStyle } from "@/components/envelopes/field-appearance";
 import { PreviewLayer } from "@/components/envelopes/preview-layer";
 import { senderVariables, senderVariableKey } from "@/lib/sender-variables";
@@ -118,7 +119,37 @@ export function UseTemplateShell({
   const [active, setActive] = useState(1);
   const [selected, setSelected] = useState<string>();
   const [final, setFinal] = useState(false);
-  const [values, setValues] = useState(() => new Map<string, string>());
+  const [valueHistory, setValueHistory] = useState(() => ({
+    values: new Map<string, string>(),
+    past: [] as Map<string, string>[],
+    future: [] as Map<string, string>[],
+  }));
+  const { values } = valueHistory;
+  function commitValues(
+    update: (previous: Map<string, string>) => Map<string, string>,
+  ) {
+    setValueHistory((previous) => ({
+      values: update(previous.values),
+      past: [...previous.past.slice(-49), previous.values],
+      future: [],
+    }));
+  }
+  function changeHistory(undo: boolean) {
+    setFinal(false);
+    setValueHistory((previous) => {
+      const target = undo ? previous.past.at(-1) : previous.future[0];
+      if (!target) return previous;
+      return {
+        values: target,
+        past: undo
+          ? previous.past.slice(0, -1)
+          : [...previous.past, previous.values],
+        future: undo
+          ? [previous.values, ...previous.future]
+          : previous.future.slice(1),
+      };
+    });
+  }
   const [zoom, setZoom] = useState(100);
   const viewport = useRef<HTMLDivElement>(null);
   const formLeft = useRef<HTMLDivElement>(null);
@@ -314,12 +345,16 @@ export function UseTemplateShell({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="section-eyebrow">
-            Use a template · {template.pageCountLabel} ·{" "}
+            Prepare document · {template.pageCountLabel} ·{" "}
             {template.fieldCountLabel}
           </p>
           <h1 className="mt-1 truncate text-xl font-extrabold">
             {template.name}
           </h1>
+          <p className="mt-1 text-xs text-(--secondary)">
+            Personalize a separate document, add recipients, then review and
+            send.
+          </p>
         </div>
         <div className="flex gap-2">
           <ShellButton
@@ -346,9 +381,10 @@ export function UseTemplateShell({
         >
           <label className="grid max-w-xl gap-1.5">
             <span className="text-[0.8125rem] font-semibold text-(--secondary)">
-              Envelope title
+              Document copy name
             </span>
             <input
+              aria-label="Envelope title / document copy name"
               aria-invalid={showErrors && titleError ? true : undefined}
               className="field-input"
               disabled={isSubmitting}
@@ -370,6 +406,57 @@ export function UseTemplateShell({
             ) : null}
           </label>
 
+          <div className="rounded-lg bg-(--page) px-3 py-2 text-xs">
+            <strong>Prepare as sender</strong>
+            <p className="mt-1 text-(--secondary)">
+              Manager / employer values are editable only by you. Recipient
+              fields are completed during signing.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1 border-b border-slate-200 pb-2">
+            <button
+              type="button"
+              className="btn-quiet text-xs"
+              disabled={!valueHistory.past.length || isSubmitting}
+              onClick={() => changeHistory(true)}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              className="btn-quiet text-xs"
+              disabled={!valueHistory.future.length || isSubmitting}
+              onClick={() => changeHistory(false)}
+            >
+              Redo
+            </button>
+          </div>
+          <SenderFieldList
+            fields={fields}
+            disabled={isSubmitting}
+            onJump={jump}
+            activeKey={
+              selectedField?.prefillKey
+                ? senderVariableKey(selectedField.prefillKey)
+                : undefined
+            }
+            recipientName={
+              people.length === 1 ? people[0]?.name.trim() : undefined
+            }
+            onValue={(key, value) => {
+              setFinal(false);
+              commitValues((prev) => new Map(prev).set(key, value));
+            }}
+          />
+          {values.size > 0 && (
+            <button
+              type="button"
+              className="btn-quiet w-full text-xs"
+              onClick={() => commitValues(() => new Map())}
+            >
+              Restore template values
+            </button>
+          )}
           <div className="space-y-3">
             <div className="space-y-1">
               <h2 className="text-lg font-extrabold text-(--fg)">Recipients</h2>
@@ -479,32 +566,6 @@ export function UseTemplateShell({
             </ol>
           </div>
 
-          <SenderFieldList
-            fields={fields}
-            disabled={isSubmitting}
-            onJump={jump}
-            activeKey={
-              selectedField?.prefillKey
-                ? senderVariableKey(selectedField.prefillKey)
-                : undefined
-            }
-            recipientName={
-              people.length === 1 ? people[0]?.name.trim() : undefined
-            }
-            onValue={(key, value) => {
-              setFinal(false);
-              setValues((prev) => new Map(prev).set(key, value));
-            }}
-          />
-          {values.size > 0 && (
-            <button
-              type="button"
-              className="btn-quiet w-full text-xs"
-              onClick={() => setValues(new Map())}
-            >
-              Restore template values
-            </button>
-          )}
           {signerFields.length > 0 && (
             <details>
               <summary className="cursor-pointer text-sm font-bold">
@@ -671,6 +732,26 @@ export function UseTemplateShell({
           />
         </aside>
       </div>
+      <DocumentAssistant
+        fields={fields}
+        scope={{ kind: "template", id: template.id }}
+        revision={template.revision}
+        disabled={isSubmitting}
+        onApply={(changes) => {
+          commitValues((previous) => {
+            const updated = new Map(previous);
+            for (const change of changes) updated.set(change.key, change.value);
+            return updated;
+          });
+          setFinal(false);
+          const first = fields.find(
+            (field) =>
+              field.prefillKey &&
+              senderVariableKey(field.prefillKey) === changes[0]?.key,
+          );
+          if (first) jump(first);
+        }}
+      />
     </form>
   );
 }

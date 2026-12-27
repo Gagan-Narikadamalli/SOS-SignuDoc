@@ -108,6 +108,8 @@ import {
 import { InteractivePlacedField } from "./interactive-placed-field";
 import { PageRail } from "./page-rail";
 import { SenderFieldList } from "./sender-field-list";
+import { DocumentAssistant } from "./document-assistant";
+import { isNamedSenderVariable } from "@/lib/document-assistant";
 import { fitPrefill } from "@/lib/prefill-size";
 import { PdfPageCanvas, type PdfDocumentProxy } from "./pdf-page-canvas";
 import { getSignerPalette } from "./signer-palette";
@@ -1331,23 +1333,26 @@ function PrepareLiveShellContent({
     setShowGuides(true);
     setSaveError(null);
   }
+  async function saveTemplateNow() {
+    if (!template || isContinuing || choiceProblem) return;
+    setIsContinuing(true);
+    setSaveError(null);
+    try {
+      await template.save(buildFieldRequest(currentFieldsRef.current).fields);
+    } catch (error) {
+      setSaveError(
+        error instanceof Error ? error.message : "Could not save template.",
+      );
+      setIsContinuing(false);
+    }
+  }
   async function handleContinue() {
     if (template) {
       if (!preview) {
         openPreview();
         return;
       }
-      if (isContinuing) return;
-      setIsContinuing(true);
-      setSaveError(null);
-      try {
-        await template.save(buildFieldRequest(currentFieldsRef.current).fields);
-      } catch (error) {
-        setSaveError(
-          error instanceof Error ? error.message : "Could not save template.",
-        );
-        setIsContinuing(false);
-      }
+      await saveTemplateNow();
       return;
     }
     if (!canContinue || isContinuing) {
@@ -1536,7 +1541,7 @@ function PrepareLiveShellContent({
                 )}{" "}
                 <section className="panel space-y-3 rounded-[1.25rem] p-3">
                   <div className="flex items-center justify-between px-1">
-                    <p className="section-eyebrow">Signers</p>
+                    <p className="section-eyebrow">Recipient roles</p>
                     <span className="text-xs font-medium text-(--tertiary)">
                       {fields.length === 1
                         ? "1 field placed"
@@ -1544,6 +1549,13 @@ function PrepareLiveShellContent({
                     </span>
                   </div>
                   <div className="space-y-2">
+                    <div className="rounded-xl bg-sky-50 p-2.5 text-xs text-sky-900">
+                      <strong className="block">Sender · You (manager)</strong>
+                      <span>
+                        {fields.filter((field) => field.prefillKey).length}{" "}
+                        prefilled boxes · recipients cannot edit
+                      </span>
+                    </div>
                     {signers.map((signer) => {
                       const signerFields = fields.filter(
                         (field) =>
@@ -1646,6 +1658,15 @@ function PrepareLiveShellContent({
               >
                 ← Templates
               </a>
+              {!preview && (
+                <Button
+                  variant="secondary"
+                  disabled={isContinuing || !!choiceProblem}
+                  onClick={() => void saveTemplateNow()}
+                >
+                  Save and close
+                </Button>
+              )}
               {preview && template.preview && (
                 <a
                   className="btn-quiet"
@@ -1709,9 +1730,9 @@ function PrepareLiveShellContent({
           )}
           {template && !preview && (
             <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
-              Double-click a blue box to edit sender text. Saved values become
-              reusable defaults. Leave personal details blank until you use the
-              template.
+              Select a blue sender box, enter a field name and save it for reuse
+              or AI automation. Keep reusable defaults here; personalize
+              employee information through Use template.
             </p>
           )}
           {preview && (
@@ -2332,6 +2353,29 @@ function PrepareLiveShellContent({
         )}
       </div>
 
+      {!isTemplate && record.status === "draft" && (
+        <DocumentAssistant
+          fields={fields}
+          scope={{ kind: "draft", id: envelopeId }}
+          disabled={isContinuing || saveState !== "saved"}
+          onApply={(changes) => {
+            setFields((current) =>
+              changes.reduce(
+                (next, change) =>
+                  setSenderVariableValue(next, change.key, change.value),
+                current,
+              ),
+            );
+            setPreview(false);
+            const first = fields.find(
+              (field) =>
+                field.prefillKey &&
+                senderVariableKey(field.prefillKey) === changes[0]?.key,
+            );
+            if (first) jumpToField(first);
+          }}
+        />
+      )}
       {isMobileToolsOpen ? (
         <MobileFieldToolsSheet
           armedTool={armedTool}
@@ -2794,6 +2838,102 @@ function FieldEditor({
       </div>
 
       <div className="mt-4 space-y-4">
+        {field.type === "text" ? (
+          <div className="rounded-xl border border-sky-200 p-3">
+            <p className="text-sm font-bold">Who fills this field?</p>
+            <div className="segmented mt-2 flex">
+              <button
+                type="button"
+                className="segmented-item flex-1"
+                aria-pressed={!field.prefillKey}
+                onClick={() => {
+                  setVariableDraft(null);
+                  if (field.prefillKey) onConvertPrefill(false);
+                }}
+              >
+                Signer
+              </button>
+              <button
+                type="button"
+                className="segmented-item flex-1"
+                aria-pressed={Boolean(field.prefillKey)}
+                onClick={() => {
+                  if (!field.prefillKey) {
+                    setVariableDraft(null);
+                    onConvertPrefill(true);
+                  }
+                }}
+              >
+                Sender
+              </button>
+            </div>
+            {field.prefillKey ? (
+              <div className="mt-3">
+                <label
+                  className="text-sm font-semibold"
+                  htmlFor={`${editorId}-variable`}
+                >
+                  Saved field name
+                </label>
+                <input
+                  id={`${editorId}-variable`}
+                  list={`${editorId}-variables`}
+                  className="field-input mt-2"
+                  maxLength={100}
+                  placeholder="e.g. Employee name"
+                  value={variableDraft ?? field.prefillKey}
+                  onChange={(event) => setVariableDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (isNamedSenderVariable(variableDraft?.trim())) {
+                        onSetPrefillKey(variableDraft!);
+                        setVariableDraft(null);
+                      }
+                    }
+                  }}
+                />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn-quiet text-xs font-bold"
+                    disabled={
+                      !isNamedSenderVariable(variableDraft?.trim()) ||
+                      variableDraft?.trim() === field.prefillKey
+                    }
+                    onClick={() => {
+                      if (
+                        variableDraft &&
+                        isNamedSenderVariable(variableDraft)
+                      ) {
+                        onSetPrefillKey(variableDraft);
+                        setVariableDraft(null);
+                      }
+                    }}
+                  >
+                    Save field name
+                  </button>
+                  <span className="text-xs font-semibold text-(--secondary)">
+                    {isNamedSenderVariable(field.prefillKey)
+                      ? "AI-ready after saving"
+                      : "Manual field"}
+                  </span>
+                </div>
+                <datalist id={`${editorId}-variables`}>
+                  {variableNames.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <p className="mt-2 text-xs text-(--secondary)">
+                  Save a descriptive name such as Employee name, Start date,
+                  Location or Pay. Reuse that exact name in multiple boxes to
+                  link them. Only named sender fields are available to document
+                  AI. Recipients cannot edit these values.
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {field.prefillKey && (
           <label className="block text-sm font-bold">
             {isTemplate ? "Default text" : "Sender text"}
@@ -2835,74 +2975,6 @@ function FieldEditor({
           </div>
         )}
         <FieldAppearance field={field} page={page} onChange={onFormat} />
-        {field.type === "text" ? (
-          <div className="rounded-xl border border-sky-200 p-3">
-            <p className="text-sm font-bold">Who fills this field?</p>
-            <div className="segmented mt-2 flex">
-              <button
-                type="button"
-                className="segmented-item flex-1"
-                aria-pressed={!field.prefillKey}
-                onClick={() => {
-                  setVariableDraft(null);
-                  if (field.prefillKey) onConvertPrefill(false);
-                }}
-              >
-                Signer
-              </button>
-              <button
-                type="button"
-                className="segmented-item flex-1"
-                aria-pressed={Boolean(field.prefillKey)}
-                onClick={() => {
-                  if (!field.prefillKey) {
-                    setVariableDraft(null);
-                    onConvertPrefill(true);
-                  }
-                }}
-              >
-                Sender
-              </button>
-            </div>
-            {field.prefillKey ? (
-              <div className="mt-3">
-                <label
-                  className="text-sm font-semibold"
-                  htmlFor={`${editorId}-variable`}
-                >
-                  Variable name
-                </label>
-                <input
-                  id={`${editorId}-variable`}
-                  list={`${editorId}-variables`}
-                  className="field-input mt-2"
-                  maxLength={100}
-                  value={variableDraft ?? field.prefillKey}
-                  onChange={(event) => setVariableDraft(event.target.value)}
-                  onBlur={() => {
-                    if (variableDraft?.trim()) onSetPrefillKey(variableDraft);
-                    setVariableDraft(null);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      event.currentTarget.blur();
-                    }
-                  }}
-                />
-                <datalist id={`${editorId}-variables`}>
-                  {variableNames.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-                <p className="mt-2 text-xs text-(--secondary)">
-                  Use the same variable name in every box that should share a
-                  value. Recipients cannot edit sender text.
-                </p>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
         {!field.prefillKey ? (
           <div>
             <p className="px-1 text-[0.8125rem] font-semibold text-(--secondary)">
