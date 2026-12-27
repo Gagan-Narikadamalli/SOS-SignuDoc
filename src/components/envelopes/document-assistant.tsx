@@ -17,6 +17,8 @@ import {
 } from "@/lib/pdfjs-client";
 import {
   automationVariables,
+  explicitFieldProposal,
+  namedFieldProposal,
   proposalIsCurrent,
   type AssistantChange,
   type AssistantProposal,
@@ -87,7 +89,10 @@ export function DocumentAssistant({
 }) {
   const variables = automationVariables(fields);
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"fields" | "chat">("fields");
+  const [entries, setEntries] = useState<Map<string, string>>(() => new Map());
   const [message, setMessage] = useState("");
+  const fieldInputs = useRef(new Map<string, HTMLTextAreaElement>());
   const [history, setHistory] = useState<Message[]>([]);
   const [proposal, setProposal] = useState<AssistantProposal | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -97,7 +102,6 @@ export function DocumentAssistant({
   const [problem, setProblem] = useState("");
   const requestRef = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
   const messages = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => requestRef.current?.abort(), []);
@@ -106,9 +110,58 @@ export function DocumentAssistant({
       messages.current?.scrollTo({ top: messages.current.scrollHeight });
   }, [open, history, proposal, busy, problem]);
 
+  const filledEntries = variables
+    .map((v) => [v.key, entries.get(v.key) ?? ""] as const)
+    .filter(([, value]) => value.trim());
+
+  function applyDirect(result: AssistantProposal, prompt: string) {
+    if (result.changes.length) onApply(result.changes);
+    setEntries(new Map());
+    setMessage("");
+    setProposal(null);
+    setSelected(new Set());
+    setProblem("");
+    setHistory((previous) => [
+      ...previous.slice(-18),
+      { role: "user", content: prompt },
+      {
+        role: "assistant",
+        content: result.changes.length
+          ? "Updated " +
+            result.changes.map((change) => change.name).join(", ") +
+            ". Other fields are unchanged. You can undo this batch."
+          : "No changes needed. All entered values already match the document.",
+      },
+    ]);
+  }
+
+  function sendFields() {
+    if (disabled || busy || reading || !filledEntries.length) return;
+    try {
+      const result = namedFieldProposal(filledEntries, variables);
+      applyDirect(
+        result,
+        variables
+          .filter((v) => entries.get(v.key)?.trim())
+          .map((v) => v.name + ": " + entries.get(v.key)!.trim())
+          .join("\n"),
+      );
+    } catch {
+      setProblem(
+        "Check the entered field values. Each value must be 5,000 characters or fewer. No fields were changed.",
+      );
+    }
+  }
+
   async function send(text: string, attachment = reference) {
     const prompt = text.trim();
     if (!prompt || requestRef.current || disabled || !variables.length) return;
+    // Exact assignments are handled in this editor, without an AI or network request.
+    const direct = explicitFieldProposal(prompt, variables);
+    if (direct) {
+      applyDirect(direct, prompt);
+      return;
+    }
     const controller = new AbortController();
     requestRef.current = controller;
     setBusy(true);
@@ -116,7 +169,9 @@ export function DocumentAssistant({
     setProblem("");
     setProposal(null);
     setSelected(new Set());
-    const prior = history.slice(-10);
+    const prior = history
+      .slice(-10)
+      .filter((item) => item.content.length <= 8000);
     setHistory((previous) => [
       ...previous.slice(-19),
       { role: "user", content: prompt },
@@ -170,6 +225,7 @@ export function DocumentAssistant({
     try {
       const next = await readReferencePdf(file);
       setReference(next);
+      setMode("chat");
       await send(
         "Read this reference PDF and propose updates for the saved sender fields that are supported by the information. Ask about missing or ambiguous offer details.",
         next,
@@ -255,7 +311,7 @@ export function DocumentAssistant({
           >
             <div className="rounded-xl bg-(--page) p-3 text-sm leading-5">
               {variables.length
-                ? "Enter saved field names and new values (one per line), or click a field below. Exact updates work without an AI API key. Review the changes, then apply them together."
+                ? "Enter new values beside the saved field names and press Send. Only filled entries update; blank entries keep their current values. No AI key is needed."
                 : "No named sender fields yet. In the field editor, select a sender prefill, save a meaningful field name, and save the template or draft. Unnamed boxes and signer fields are not automated."}
             </div>
             {!!variables.length && (
@@ -272,8 +328,10 @@ export function DocumentAssistant({
                       <button
                         type="button"
                         onClick={() => {
-                          setMessage("Change " + v.name + " to ");
-                          input.current?.focus();
+                          setMode("fields");
+                          requestAnimationFrame(() =>
+                            fieldInputs.current.get(v.key)?.focus(),
+                          );
                         }}
                         className="w-full cursor-pointer text-left"
                         disabled={busy || disabled}
@@ -384,7 +442,7 @@ export function DocumentAssistant({
               </p>
             )}
           </div>
-          <footer className="space-y-2 border-t border-(--border-strong) p-3">
+          <footer className="shrink-0 space-y-2 border-t border-(--border-strong) p-3">
             {disabled && (
               <p className="text-xs text-(--secondary)">
                 Wait for the document to finish saving before using the
@@ -411,27 +469,110 @@ export function DocumentAssistant({
                 </button>
               </div>
             )}
-            <textarea
-              ref={input}
-              rows={2}
-              maxLength={8000}
-              className="field-input w-full resize-none text-sm"
-              aria-label="Message document assistant"
-              placeholder={"Name: Student\nPay: $22/hour"}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              disabled={!variables.length || disabled || busy || reading}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault();
-                  void send(message);
-                }
-              }}
-            />
+            {!!variables.length && (
+              <div
+                className="flex items-center gap-1 rounded-lg bg-(--page) p-1"
+                aria-label="Assistant input mode"
+              >
+                <button
+                  type="button"
+                  aria-pressed={mode === "fields"}
+                  disabled={busy || reading}
+                  onClick={() => setMode("fields")}
+                  className={
+                    "flex-1 rounded-md px-2 py-1.5 text-xs font-semibold " +
+                    (mode === "fields"
+                      ? "bg-white text-(--accent-ink) shadow-sm"
+                      : "text-(--secondary)")
+                  }
+                >
+                  Saved fields
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === "chat"}
+                  disabled={busy || reading}
+                  onClick={() => setMode("chat")}
+                  className={
+                    "flex-1 rounded-md px-2 py-1.5 text-xs font-semibold " +
+                    (mode === "chat"
+                      ? "bg-white text-(--accent-ink) shadow-sm"
+                      : "text-(--secondary)")
+                  }
+                >
+                  Chat / PDF
+                </button>
+              </div>
+            )}
+            {mode === "fields" ? (
+              <div
+                className="max-h-[min(29dvh,224px)] space-y-1.5 overflow-y-auto rounded-xl border border-(--border-strong) p-2"
+                aria-label="Saved field values"
+              >
+                {variables.map((v) => (
+                  <label key={v.key} className="flex items-start gap-2">
+                    <span className="w-[38%] shrink-0 break-words pt-2 text-sm font-semibold text-(--fg)">
+                      {v.name}:
+                    </span>
+                    <textarea
+                      ref={(node) => {
+                        if (node) fieldInputs.current.set(v.key, node);
+                        else fieldInputs.current.delete(v.key);
+                      }}
+                      aria-label={v.name}
+                      rows={1}
+                      maxLength={5000}
+                      placeholder="Leave unchanged"
+                      className="field-input min-w-0 flex-1 resize-y text-sm"
+                      value={entries.get(v.key) ?? ""}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setEntries((previous) =>
+                          new Map(previous).set(v.key, value),
+                        );
+                      }}
+                      disabled={disabled || busy || reading}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing
+                        ) {
+                          event.preventDefault();
+                          sendFields();
+                        }
+                      }}
+                    />
+                  </label>
+                ))}
+                {!variables.length && (
+                  <p className="text-xs text-(--secondary)">
+                    No saved field names.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <textarea
+                rows={3}
+                maxLength={8000}
+                className="field-input w-full resize-none text-sm"
+                aria-label="Message document assistant"
+                placeholder={"Name: Student\nPay: $22/hour"}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                disabled={!variables.length || disabled || busy || reading}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    void send(message);
+                  }
+                }}
+              />
+            )}
             <div className="flex items-center justify-between gap-2">
               <input
                 type="file"
@@ -470,18 +611,25 @@ export function DocumentAssistant({
                   type="button"
                   className="flex cursor-pointer items-center gap-1 rounded-lg bg-(--accent) px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
                   disabled={
-                    !message.trim() || !variables.length || disabled || reading
+                    (mode === "fields"
+                      ? !filledEntries.length
+                      : !message.trim()) ||
+                    !variables.length ||
+                    disabled ||
+                    reading
                   }
-                  onClick={() => void send(message)}
+                  onClick={() =>
+                    mode === "fields" ? sendFields() : void send(message)
+                  }
                 >
                   <Send className="size-4" /> Send
                 </button>
               )}
             </div>
             <p className="text-[11px] leading-4 text-(--secondary)">
-              Exact saved-field updates use built-in matching. Advanced requests
-              and reference PDFs require optional OpenAI access and may send
-              text to OpenAI. Nothing is signed or sent automatically.
+              {mode === "fields"
+                ? "Send updates the document directly. Blank fields stay unchanged. No AI API is used."
+                : "Exact named assignments update directly. Advanced requests and reference PDFs require optional OpenAI access and review before applying."}
             </p>
           </footer>
         </section>

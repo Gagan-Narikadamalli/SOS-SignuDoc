@@ -117,6 +117,31 @@ export function validateAssistantProposal(
   return { message: parsed.message, changes };
 }
 
+/** Apply only nonblank values supplied for actual saved sender fields. */
+export function namedFieldProposal(
+  entries: Iterable<readonly [string, string]>,
+  variables: readonly Variable[],
+): AssistantProposal {
+  const changes: { key: string; value: string; reason: string }[] = [];
+  const seen = new Set<string>();
+  for (const [name, rawValue] of entries) {
+    const key = senderVariableKey(name);
+    const value = rawValue.trim();
+    if (!variables.some((v) => v.key === key) || seen.has(key))
+      throw new Error("Use each saved field name only once.");
+    seen.add(key);
+    if (!value) continue;
+    changes.push({ key, value, reason: "Exact field value you entered." });
+  }
+  return validateAssistantProposal(
+    {
+      message: "Matched your saved field names. No AI API was used.",
+      changes,
+    },
+    variables,
+  );
+}
+
 /** Deterministic matching for exact named assignments; never calls an AI provider. */
 export function explicitFieldProposal(
   prompt: string,
@@ -128,36 +153,29 @@ export function explicitFieldProposal(
     .map((line) => line.trim())
     .filter(Boolean);
   if (!lines.length) return null;
-  const changes: { key: string; value: string; reason: string }[] = [];
-  const seen = new Set<string>();
+  const entries: [string, string][] = [];
   for (const line of lines) {
-    const match =
-      line.match(/^(?:change|set)\s+(.+?)\s+to\s+(.+)$/i) ??
-      line.match(/^([^:]+):\s*(.+)$/);
+    // Match the longest saved name first so a colon inside a name is safe.
+    const field = [...variables]
+      .sort((a, b) => b.name.length - a.name.length)
+      .find(
+        (v) =>
+          senderVariableKey(line.slice(0, v.name.length)) === v.key &&
+          /^\s*:/.test(line.slice(v.name.length)),
+      );
+    if (field) {
+      entries.push([
+        field.key,
+        line.slice(field.name.length).replace(/^\s*:/, ""),
+      ]);
+      continue;
+    }
+    const match = line.match(/^(?:change|set)\s+(.+?)\s+to\s+(.+)$/i);
     if (!match) return null;
-    const key = senderVariableKey(match[1]!);
-    if (
-      !variables.some((v) => v.key === key) ||
-      seen.has(key) ||
-      match[2]!.length > 5000
-    )
-      return null;
-    seen.add(key);
-    changes.push({
-      key,
-      value: match[2]!,
-      reason: "Exact field value you entered.",
-    });
+    entries.push([match[1]!, match[2]!]);
   }
   try {
-    return validateAssistantProposal(
-      {
-        message:
-          "Matched your saved field names using built-in field matching. No AI API was used. Review the values before applying.",
-        changes,
-      },
-      variables,
-    );
+    return namedFieldProposal(entries, variables);
   } catch {
     return null;
   }

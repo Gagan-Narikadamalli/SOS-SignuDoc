@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   automationVariables,
   explicitFieldProposal,
+  namedFieldProposal,
   currentAutomationVariables,
   validateAssistantProposal,
   proposalIsCurrent,
@@ -117,5 +118,54 @@ test("quick fill only matches exact saved names, never interprets or guesses mis
   assert.equal(
     explicitFieldProposal("Read this resume and guess the pay", variables),
     null,
+  );
+});
+
+test("blank assignments preserve existing values and only populated fields change", () => {
+  const variables = automationVariables(fields);
+  const result = explicitFieldProposal(
+    "Employee name:   \nPay: 10$",
+    variables,
+  );
+  assert.deepEqual(
+    result?.changes.map((c) => [c.key, c.previous, c.value]),
+    [["pay", "$22/hour", "10$"]],
+  );
+  assert.deepEqual(
+    explicitFieldProposal("Employee name:\nPay:", variables)?.changes,
+    [],
+  );
+  assert.equal(explicitFieldProposal("Missing:\nPay: 10$", variables), null);
+  assert.equal(explicitFieldProposal("Pay: \nPAY: 10$", variables), null);
+});
+
+test("fixed-label entry supports long and multiline values and ignores empty inputs", () => {
+  const variables = automationVariables([
+    ...fields,
+    { prefillKey: "Employment: Start", prefillValue: "Original" },
+  ]);
+  const result = namedFieldProposal(
+    [
+      ["employee name", "  "],
+      ["Pay", " $10/hour\nOvertime applies "],
+      ["Employment: Start", "January 5"],
+    ],
+    variables,
+  );
+  assert.deepEqual(
+    result.changes.map((c) => [c.key, c.value]),
+    [
+      ["pay", "$10/hour\nOvertime applies"],
+      ["employment: start", "January 5"],
+    ],
+  );
+  assert.equal(
+    explicitFieldProposal("Employment: Start: January 5", variables)?.changes[0]
+      ?.value,
+    "January 5",
+  );
+  assert.throws(() => namedFieldProposal([["Signature", "No"]], variables));
+  assert.throws(() =>
+    namedFieldProposal([["Pay", "x".repeat(5001)]], variables),
   );
 });
