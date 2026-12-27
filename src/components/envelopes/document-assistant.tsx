@@ -255,7 +255,7 @@ export function DocumentAssistant({
           >
             <div className="rounded-xl bg-(--page) p-3 text-sm leading-5">
               {variables.length
-                ? "I can update your saved sender fields. Tell me what to change, or attach a resume to suggest matching values. Every change is reviewed before it is applied."
+                ? "Enter saved field names and new values (one per line), or click a field below. Exact updates work without an AI API key. Review the changes, then apply them together."
                 : "No named sender fields yet. In the field editor, select a sender prefill, save a meaningful field name, and save the template or draft. Unnamed boxes and signer fields are not automated."}
             </div>
             {!!variables.length && (
@@ -417,7 +417,7 @@ export function DocumentAssistant({
               maxLength={8000}
               className="field-input w-full resize-none text-sm"
               aria-label="Message document assistant"
-              placeholder="Change Name to Student, set Pay to $22/hour…"
+              placeholder={"Name: Student\nPay: $22/hour"}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               disabled={!variables.length || disabled || busy || reading}
@@ -452,7 +452,7 @@ export function DocumentAssistant({
                 onClick={() => fileInput.current?.click()}
               >
                 <Paperclip className="size-4" />
-                {reading ? "Reading PDF…" : "Attach PDF"}
+                {reading ? "Reading PDF…" : "Attach PDF (optional AI)"}
               </button>
               {busy ? (
                 <button
@@ -479,9 +479,9 @@ export function DocumentAssistant({
               )}
             </div>
             <p className="text-[11px] leading-4 text-(--secondary)">
-              Messages, named values and attached PDF text are sent to OpenAI.
-              Attach only information you are authorized to share. Nothing is
-              signed or sent automatically.
+              Exact saved-field updates use built-in matching. Advanced requests
+              and reference PDFs require optional OpenAI access and may send
+              text to OpenAI. Nothing is signed or sent automatically.
             </p>
           </footer>
         </section>

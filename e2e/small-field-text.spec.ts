@@ -1,4 +1,9 @@
 import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
+import {
   type Browser,
   expect,
   type Locator,
@@ -37,10 +42,10 @@ test("a small date box still shows its label and its date", async ({
     await page
       .getByLabel("Upload PDF")
       .setInputFiles(await writeSamplePdf(testInfo.outputPath("small.pdf")));
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await page.getByLabel("Signer 1 name").fill("Sam Small");
     await page.getByLabel("Signer 1 email").fill(SIGNER_EMAIL);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     await page.getByRole("button", { exact: true, name: "Signature" }).click();
@@ -74,7 +79,7 @@ test("a small date box still shows its label and its date", async ({
     await expect(page.getByRole("status")).toHaveText("Saved");
     await expect(dateField.getByText("Date", { exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await page.getByRole("button", { name: "Send envelope" }).click();
 
     const confirmation = page.getByRole("dialog", {
@@ -166,13 +171,13 @@ test("a long Japanese name fits its box, and a later signer sees an earlier type
     await page
       .getByLabel("Upload PDF")
       .setInputFiles(await writeSamplePdf(testInfo.outputPath("wide.pdf")));
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await page.getByLabel("Signer 1 name").fill(LONG_JAPANESE_NAME);
     await page.getByLabel("Signer 1 email").fill(firstEmail);
     await page.getByRole("button", { name: "+ Add another signer" }).click();
     await page.getByLabel("Signer 2 name").fill(second.name);
     await page.getByLabel("Signer 2 email").fill(second.email);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     const place = async (tool: string, signer: string, y: number) => {
@@ -198,7 +203,7 @@ test("a long Japanese name fits its box, and a later signer sees an earlier type
     await place("Signature", LONG_JAPANESE_NAME, 0.2);
     await place("Name", LONG_JAPANESE_NAME, 0.3);
     await place("Signature", second.name, 0.5);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await page.getByRole("button", { name: "Send envelope" }).click();
 
     const confirmation = page.getByRole("dialog", {

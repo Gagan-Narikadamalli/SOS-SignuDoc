@@ -32,7 +32,10 @@ import {
 } from "@/lib/types/domain";
 import { getSignerPalette } from "./signer-palette";
 
-const envelopeSteps = ["Upload", "Signers", "Place fields", "Review"];
+import {
+  ENVELOPE_STEPS as envelopeSteps,
+  isDraftRoleEmail,
+} from "@/lib/envelope-workflow";
 const genericSubmitError = "Something went wrong. Please try again.";
 
 type SignersShellProps = {
@@ -63,6 +66,8 @@ type ShellSigner = SignerChecks & {
   /** An approver approves or rejects, with no fields of their own. */
   role: "approver" | "signer";
   signerId?: string;
+  draftRoleName?: string;
+  fieldCount?: number;
   touched: Record<SignerField, boolean>;
   /**
    * Signs at the same time as the signer above, in the same step of the
@@ -110,6 +115,8 @@ function createSigner(
     role: overrides?.role ?? "signer",
     signatureMeaning: overrides?.signatureMeaning ?? null,
     signerId: overrides?.signerId,
+    draftRoleName: overrides?.draftRoleName,
+    fieldCount: overrides?.fieldCount,
     touched: {
       email: overrides?.touched?.email ?? false,
       name: overrides?.touched?.name ?? false,
@@ -183,14 +190,19 @@ function buildInitialModel(record?: DraftSignerStepData): InitialModel {
     [];
   const signers = sorted.map((signer, index) =>
     createSigner(signer.id, {
-      email: signer.email,
+      email: isDraftRoleEmail(signer.email) ? "" : signer.email,
+      draftRoleName: isDraftRoleEmail(signer.email) ? signer.name : undefined,
+      fieldCount: signer.fieldCount,
       hasAccessCode: signer.hasAccessCode,
-      name: signer.name,
+      name: isDraftRoleEmail(signer.email) ? "" : signer.name,
       requireEmailCode: signer.requireEmailCode,
       role: signer.role,
       signatureMeaning: signer.signatureMeaning ?? null,
       signerId: signer.id,
-      touched: { email: true, name: true },
+      touched: {
+        email: !isDraftRoleEmail(signer.email),
+        name: !isDraftRoleEmail(signer.email),
+      },
       withPrevious: index > 0 && sorted[index - 1]?.step === signer.step,
     }),
   );
@@ -529,12 +541,21 @@ function SignerCard({
                 style={{ backgroundColor: palette.color }}
               />
               Signer {order}
+              {signer.draftRoleName &&
+              signer.draftRoleName !== `Signer ${order}`
+                ? ` · ${signer.draftRoleName}`
+                : ""}
               {signer.role === "approver" && !part11Mode ? " · Approver" : ""}
               {showStep ? ` · Step ${String(step)}` : ""}
             </span>
             <p className="text-[0.8125rem] leading-5 text-(--secondary)">
               {routeLabel}
             </p>
+            {Boolean(signer.fieldCount) && (
+              <p className="text-xs font-semibold">
+                {signer.fieldCount} prepared fields
+              </p>
+            )}
             {!part11Mode ? (
               <label className="flex items-center gap-2 text-[0.8125rem] font-semibold text-(--secondary)">
                 <select
@@ -967,6 +988,16 @@ export function SignersShell({
     signerLocalId: string,
     patch: Partial<SignerChecks & Pick<ShellSigner, "role">>,
   ) {
+    const current = signers.find((signer) => signer.localId === signerLocalId);
+    if (
+      patch.role === "approver" &&
+      current?.role === "signer" &&
+      current.fieldCount &&
+      !window.confirm(
+        "Changing this role to an approver will remove its placed fields when you save. Continue?",
+      )
+    )
+      return;
     clearSubmitError();
     setSigners((currentSigners) =>
       currentSigners.map((signer) =>
@@ -1077,6 +1108,14 @@ export function SignersShell({
       return;
     }
 
+    const current = signers.find((signer) => signer.localId === signerLocalId);
+    if (
+      current?.fieldCount &&
+      !window.confirm(
+        "Removing this role will also remove its placed fields when you save. Continue?",
+      )
+    )
+      return;
     clearSubmitError();
     setSigners((currentSigners) =>
       currentSigners.length === 1
@@ -1104,7 +1143,7 @@ export function SignersShell({
     );
   }
 
-  async function handleContinue() {
+  async function handleContinue(destination?: string) {
     setShowAllErrors(true);
 
     if (!canContinue || isSubmitting) {
@@ -1132,7 +1171,9 @@ export function SignersShell({
       }
 
       window.location.assign(
-        payload.data?.redirectPath ?? `/envelopes/${envelopeId}/prepare`,
+        destination ??
+          payload.data?.redirectPath ??
+          `/envelopes/${envelopeId}/review`,
       );
     } finally {
       setIsSubmitting(false);
@@ -1143,10 +1184,10 @@ export function SignersShell({
     return (
       <div className="space-y-5">
         <PageHeader
-          description="Step 2 of 4 - Add signers"
+          description="Step 3 of 4 - Add signers"
           title="New envelope"
         />
-        <StepIndicator current={2} steps={envelopeSteps} />
+        <StepIndicator current={3} steps={envelopeSteps} />
         <StatusPanel
           action={{
             href: `/envelopes/${envelopeId}/signers`,
@@ -1163,11 +1204,11 @@ export function SignersShell({
   return (
     <div className="space-y-5">
       <PageHeader
-        description="Step 2 of 4 - Add signers"
+        description="Step 3 of 4 - Add signers"
         title="New envelope"
       />
 
-      <StepIndicator current={2} steps={envelopeSteps} />
+      <StepIndicator current={3} steps={envelopeSteps} />
 
       <section
         className="panel p-5 sm:p-8"
@@ -1177,10 +1218,11 @@ export function SignersShell({
         <div className="space-y-5">
           <div className="space-y-1">
             <h2 className="text-lg font-extrabold text-(--fg)">
-              Signers will receive the document in this order.
+              Assign people to the prepared recipient roles.
             </h2>
             <p className="text-sm leading-6 text-(--secondary)">
-              Up to {maxSigners} signers per document.{" "}
+              The fields you placed stay assigned to these roles. Up to{" "}
+              {maxSigners} signers per document.{" "}
               {part11Mode
                 ? "In Part 11 mode each signer signs after the one before."
                 : "Signers who sign at the same time are invited together, and the next signer is invited once they have all signed."}
@@ -1343,18 +1385,40 @@ export function SignersShell({
           </div>
 
           <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
-            {/* The document is part of the draft and is not uploaded again,
-                so Back goes to this draft's own page, where it can be
-                continued or deleted, not to a blank upload form. */}
-            <ShellButton href={`/envelopes/${envelopeId}`} variant="secondary">
-              ← Back
+            <ShellButton
+              disabled={isSubmitting}
+              onClick={() => {
+                const changed =
+                  JSON.stringify(
+                    buildSignerRequest(signers, copyRecipients, part11Mode),
+                  ) !==
+                  JSON.stringify(
+                    buildSignerRequest(
+                      initialModel.signers,
+                      initialModel.copyRecipients,
+                      part11Mode,
+                    ),
+                  );
+                const path = `/envelopes/${envelopeId}/prepare`;
+                if (!changed) window.location.assign(path);
+                else if (canContinue) void handleContinue(path);
+                else if (
+                  window.confirm(
+                    "Some recipient details are incomplete. Return to fields without saving these recipient edits?",
+                  )
+                )
+                  window.location.assign(path);
+              }}
+              variant="secondary"
+            >
+              ← Back to fields
             </ShellButton>
             <ShellButton
               disabled={!canContinue}
               loading={isSubmitting}
-              onClick={handleContinue}
+              onClick={() => void handleContinue()}
             >
-              Next →
+              Continue to review
             </ShellButton>
           </div>
         </div>

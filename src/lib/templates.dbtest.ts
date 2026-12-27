@@ -1,3 +1,4 @@
+import { isDraftRoleEmail } from "./envelope-workflow.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
@@ -11,7 +12,10 @@ import { ZodError } from "zod";
 
 import { afterStatement, openTestDatabase } from "./db/test-database.ts";
 import {
+  addDraftRecipientRole,
+  buildCreateEnvelopeResponse,
   createDraftEnvelope,
+  sendDraftEnvelope,
   EnvelopeMutationError,
   getDraftEnvelopeDocumentForUser,
   getPrepareEnvelopeDataForUser,
@@ -1064,4 +1068,155 @@ test("personalization links sender fields in one draft and rejects stale or unau
   const original = await getTemplateDesign(owner, id, database);
   assert.equal(original?.fields[0]?.prefillValue, "Name");
   assert.equal(original?.fields[0]?.width, 0.2);
+});
+
+test("field-first drafts keep role IDs when recipients are assigned and cannot send unassigned roles", async () => {
+  const owner = await createUser();
+  const options = { database, storageService };
+  const created = await createDraftEnvelope(
+    owner,
+    {
+      sourcePdf: { body: sourcePdf, filename: "offer.pdf" },
+      title: "Field-first offer",
+    },
+    { ...options, prepareFirst: true },
+  );
+  const id = created.envelope.id;
+  assert.equal(
+    buildCreateEnvelopeResponse(created).redirectPath,
+    `/envelopes/${id}/prepare`,
+  );
+  const record = await getPrepareEnvelopeDataForUser(owner, id, { database });
+  assert.equal(record?.signers.length, 1);
+  const employee = record!.signers[0]!;
+  assert.ok(isDraftRoleEmail(employee.email));
+  const manager = await addDraftRecipientRole(
+    owner,
+    id,
+    "Supervisor",
+    database,
+  );
+  assert.equal(manager.name, "Supervisor");
+  const fields = await replaceDraftEnvelopeFields(
+    owner,
+    id,
+    {
+      fields: [
+        field(employee.id, "signature", 0.1),
+        field(employee.id, "text", 0.2, {
+          required: false,
+          prefillKey: "Name",
+          prefillValue: "Student",
+        }),
+        field(manager.id, "signature", 0.3),
+      ],
+    },
+    database,
+  );
+  assert.equal(fields.redirectPath, `/envelopes/${id}/signers`);
+  const blocked = await getReviewEnvelopeDataForUser(owner, id, database);
+  assert.equal(blocked?.canSend, false);
+  assert.match(blocked?.disabledReason ?? "", /recipient name and email/);
+  await assert.rejects(
+    sendDraftEnvelope(
+      owner,
+      id,
+      { senderName: "Manager", senderEmail: "manager@example.test" },
+      { database },
+    ),
+    /recipient name and email/,
+  );
+  await assert.rejects(
+    replaceDraftEnvelopeSigners(
+      owner,
+      id,
+      {
+        signers: [{ id: employee.id, name: "Employee", email: employee.email }],
+      },
+      database,
+    ),
+    /real recipient email/,
+  );
+  const assigned = await replaceDraftEnvelopeSigners(
+    owner,
+    id,
+    {
+      signers: [
+        { id: employee.id, name: "Student", email: "student@example.test" },
+        { id: manager.id, name: "Manager", email: "manager@example.test" },
+      ],
+    },
+    database,
+  );
+  assert.equal(assigned.redirectPath, `/envelopes/${id}/review`);
+  assert.equal(
+    (await getReviewEnvelopeDataForUser(owner, id, database))?.canSend,
+    true,
+  );
+  const after = await getPrepareEnvelopeDataForUser(owner, id, { database });
+  assert.deepEqual(
+    after?.fields.map((f) => [f.id, f.signerId, f.prefillValue]),
+    fields.fields.map((f) => [f.id, f.signerId, f.prefillValue]),
+  );
+  const outsider = await createUser();
+  await assert.rejects(
+    addDraftRecipientRole(outsider, id, "Not allowed", database),
+    { statusCode: 404 },
+  );
+});
+
+test("template copy can defer signer details while retaining named fields and role order", async () => {
+  const owner = await createUser();
+  const options = { database, storageService };
+  const template = await saveTemplateDesign(
+    owner,
+    {
+      name: "Offer template",
+      roles: [
+        { id: "employee", name: "Employee" },
+        { id: "manager", name: "Manager" },
+      ],
+      fields: [
+        field("employee", "signature", 0.1),
+        field("employee", "text", 0.2, {
+          required: false,
+          prefillKey: "Name",
+          prefillValue: "Original",
+        }),
+        field("manager", "signature", 0.3),
+      ],
+    },
+    { body: sourcePdf, filename: "offer.pdf", contentType: "application/pdf" },
+    options,
+  );
+  const form = (await getUseTemplateDataForUser(owner, template.id, database))!;
+  const made = await createDraftFromTemplate(
+    owner,
+    template.id,
+    {
+      title: "Student offer",
+      personalization: {
+        revision: form.revision,
+        values: [{ name: "Name", value: "Student" }],
+      },
+    },
+    { ...options, deferRecipients: true },
+  );
+  assert.equal(made.redirectPath, `/envelopes/${made.envelopeId}/prepare`);
+  const data = (await getPrepareEnvelopeDataForUser(owner, made.envelopeId, {
+    database,
+  }))!;
+  assert.deepEqual(
+    data.signers.map((s) => s.name),
+    ["Employee", "Manager"],
+  );
+  assert.ok(data.signers.every((s) => isDraftRoleEmail(s.email)));
+  assert.equal(data.fields[1]?.prefillValue, "Student");
+  assert.equal(data.fields[0]?.signerId, data.signers[0]?.id);
+  assert.equal(data.fields[2]?.signerId, data.signers[1]?.id);
+  assert.equal(
+    (await getTemplateDesign(owner, template.id, database))?.fields[1]
+      ?.prefillValue,
+    "Original",
+  );
 });

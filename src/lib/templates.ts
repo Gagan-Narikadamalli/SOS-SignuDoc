@@ -1,3 +1,4 @@
+import { draftRoleEmail } from "./envelope-workflow.ts";
 import {
   senderVariableKey,
   senderVariableProblem,
@@ -679,9 +680,12 @@ export async function createDraftFromTemplate(
   {
     database = getDb(),
     storageService = createStorageService(),
-  }: TemplateOptions = {},
+    deferRecipients = false,
+  }: TemplateOptions & { deferRecipients?: boolean } = {},
 ): Promise<DraftFromTemplate> {
-  const parsedInput = useTemplateSchema.parse(input);
+  const parsedInput = deferRecipients
+    ? useTemplateSchema.omit({ signers: true }).parse(input)
+    : useTemplateSchema.parse(input);
   const template = await getTemplateRow(userId, templateId, database);
 
   if (!template) {
@@ -701,7 +705,14 @@ export async function createDraftFromTemplate(
     throw new TemplateError(UNUSABLE_TEMPLATE_MESSAGE, 409);
   }
 
-  if (parsedInput.signers.length !== roles.data.length) {
+  const people = deferRecipients
+    ? roles.data.map((role) => ({
+        name: role.name,
+        email: draftRoleEmail(randomUUID()),
+      }))
+    : useTemplateSchema.parse(input).signers;
+
+  if (people.length !== roles.data.length) {
     throw new TemplateError(
       "Name one person for each signer in this template.",
       400,
@@ -790,13 +801,14 @@ export async function createDraftFromTemplate(
       {
         // The roles' steps, when the template has them. One saved before
         // steps existed has none, and its people sign one after the other.
-        signers: parsedInput.signers.map((signer, index) => ({
+        signers: people.map((signer, index) => ({
           ...signer,
           role: roles.data[index]?.kind ?? "signer",
           ...(roleSteps ? { signingStep: roleSteps[index] } : {}),
         })),
       },
       database,
+      { allowDraftRoles: deferRecipients },
     );
     const signerIdByOrder = new Map(
       saved.signers.map((signer) => [signer.signOrder, signer.id] as const),
@@ -833,7 +845,7 @@ export async function createDraftFromTemplate(
     envelopeId,
     // Everything is already in place, so the sender lands where they can
     // check it and send. The earlier steps are one click back.
-    redirectPath: `/envelopes/${envelopeId}/${describeUnsendableTemplate(roles.data, draftFields, { allowSenderVariables: true }) ? "prepare" : "review"}`,
+    redirectPath: `/envelopes/${envelopeId}/${deferRecipients || describeUnsendableTemplate(roles.data, draftFields, { allowSenderVariables: true }) ? "prepare" : "review"}`,
   };
 }
 

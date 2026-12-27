@@ -87,15 +87,17 @@ export async function POST(request: Request) {
       "Name and save at least one sender field in the template or draft first.",
       400,
     );
+  // Direct named-field assignments never need an AI provider, even when
+  // the installation has a configured key.
+  const direct = !referenceText && explicitFieldProposal(prompt, variables);
+  if (direct)
+    return NextResponse.json(direct, {
+      headers: { "Cache-Control": "no-store" },
+    });
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) {
-    const direct = !referenceText && explicitFieldProposal(prompt, variables);
-    if (direct)
-      return NextResponse.json(direct, {
-        headers: { "Cache-Control": "no-store" },
-      });
     return error(
-      "Document AI is not configured. Add OPENAI_API_KEY to the SOS-SignuDoc Vercel project and redeploy. Manual editing is still available.",
+      "Built-in matching works without an API key. Use exact saved field names, one per line, such as Name: Student or Pay: $25/hour. Advanced AI or PDF extraction is not configured.",
       503,
     );
   }

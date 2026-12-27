@@ -1,3 +1,8 @@
+import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
 import { expect, type Page, test } from "@playwright/test";
 import pg from "pg";
 
@@ -62,13 +67,13 @@ test("a sender opens the document while it is out for signature, and after voidi
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill(TITLE);
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
     envelopeId = /\/envelopes\/([^/]+)\/signers$/.exec(page.url())?.[1] ?? "";
 
     await page.getByLabel("Signer 1 name").fill("Valentina View");
     await page.getByLabel("Signer 1 email").fill(SIGNER_EMAIL);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
     await page.getByRole("button", { exact: true, name: "Signature" }).click();
 
@@ -79,7 +84,7 @@ test("a sender opens the document while it is out for signature, and after voidi
       position: { x: box!.width * 0.3, y: box!.height * 0.6 },
     });
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
     await page.getByRole("button", { name: "Send envelope" }).click();
 

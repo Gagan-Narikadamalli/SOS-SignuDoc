@@ -113,6 +113,8 @@ import { isNamedSenderVariable } from "@/lib/document-assistant";
 import { fitPrefill } from "@/lib/prefill-size";
 import { PdfPageCanvas, type PdfDocumentProxy } from "./pdf-page-canvas";
 import { getSignerPalette } from "./signer-palette";
+import { ENVELOPE_STEPS } from "@/lib/envelope-workflow";
+import { StepIndicator } from "@/components/shared/step-indicator";
 
 type PrepareFieldType = FieldPlacement["type"];
 
@@ -552,47 +554,137 @@ export function PrepareLiveShell({
   );
 }
 
-// Every recipient is an approver, who has no fields: there is nobody to
-// prepare the document for until a signer is added.
+// Older drafts may not have a recipient role yet; add one without contacting anyone.
 function PrepareLiveShellNoSigners({ envelopeId }: { envelopeId: string }) {
   return (
     <CanvasShell
-      backHref={`/envelopes/${envelopeId}/signers`}
-      backLabel="Back"
+      backHref={`/envelopes/${envelopeId}`}
+      backLabel="Save & close"
       nextDisabled
-      nextLabel="Next →"
-      stepLabel="Step 3 of 4"
-      title='"Document"'
+      nextLabel="Continue to signers"
+      stepLabel="Step 2 of 4 · Place or edit fields"
+      title="Document"
     >
-      <div className="flex min-h-[calc(100vh-73px)] items-center justify-center p-4 sm:p-6 lg:p-8">
-        <section className="panel w-full max-w-[520px] p-8 text-center sm:p-10">
-          <h1 className="text-2xl font-extrabold tracking-[-0.03em] text-(--fg)">
-            Add a signer first
-          </h1>
-          <p className="mt-2 text-sm leading-6 text-(--secondary)">
-            This document has only approvers, and approvers have no fields to
-            place.
+      <div className="flex min-h-[calc(100vh-73px)] items-center justify-center p-4">
+        <section className="panel w-full max-w-[520px] p-8 space-y-4">
+          <h1 className="text-xl font-bold">Add a recipient role</h1>
+          <p className="text-sm text-(--secondary)">
+            Place fields for a role now. You will enter the person&apos;s name
+            and email in the next step.
           </p>
-          <a
-            className="mt-7 inline-block text-sm font-semibold text-(--accent)"
-            href={`/envelopes/${envelopeId}/signers`}
-          >
-            Back to recipients
-          </a>
+          <AddRecipientRole
+            envelopeId={envelopeId}
+            onAdded={() => window.location.reload()}
+          />
         </section>
       </div>
     </CanvasShell>
   );
 }
 
+function AddRecipientRole({
+  envelopeId,
+  onAdded,
+  disabled = false,
+}: {
+  envelopeId: string;
+  onAdded: (role: PrepareEnvelopeData["signers"][number]) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function add() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/envelopes/${envelopeId}/roles`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const payload =
+        await parseJsonResponse<PrepareEnvelopeData["signers"][number]>(
+          response,
+        );
+      if (payload.error || !payload.data)
+        throw new Error(payload.error ?? "Could not add role.");
+      onAdded(payload.data);
+      setOpen(false);
+      setName("");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not add role.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-2">
+      {!open ? (
+        <Button
+          className="w-full"
+          disabled={disabled}
+          variant="secondary"
+          onClick={() => setOpen(true)}
+        >
+          + Add recipient role
+        </Button>
+      ) : (
+        <>
+          <label className="grid gap-1 text-xs font-semibold">
+            Role name
+            <input
+              aria-label="Role name"
+              className="field-input"
+              placeholder="e.g., Employee, Supervisor"
+              maxLength={120}
+              value={name}
+              disabled={busy}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => void add()}
+            >
+              {busy ? "Adding..." : "Add role"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              variant="secondary"
+              onClick={() => {
+                setOpen(false);
+                setError(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="text-xs text-(--danger)" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function PrepareLiveShellError({ envelopeId }: { envelopeId: string }) {
   return (
     <CanvasShell
-      backHref={`/envelopes/${envelopeId}/signers`}
+      backHref={`/envelopes/${envelopeId}`}
       backLabel="Back"
       nextDisabled
       nextLabel="Next →"
-      stepLabel="Step 3 of 4"
+      stepLabel="Step 2 of 4 · Place or edit fields"
       title='"Document"'
     >
       <div className="flex min-h-[calc(100vh-73px)] items-center justify-center p-4 sm:p-6 lg:p-8">
@@ -632,7 +724,13 @@ function PrepareLiveShellContent({
   const [preview, setPreview] = useState(Boolean(template?.preview));
   const [samples, setSamples] = useState<Map<string, string>>(() => new Map());
   const [showGuides, setShowGuides] = useState(true);
-  const signers = buildLiveSigners(record.signers);
+  const [recipientRoles, setRecipientRoles] = useState(record.signers);
+  const signers = buildLiveSigners(recipientRoles);
+  function onRoleAdded(role: PrepareEnvelopeData["signers"][number]) {
+    setRecipientRoles((current) => [...current, role]);
+    setSelectedSignerId(role.id);
+  }
+  const canAddRole = recipientRoles.length < (record.maxSigners ?? 25);
   const initialFields = renumberPrefills(buildLiveFields(record.fields));
   const [activePage, setActivePage] = useState(1);
   const [nativeText, setNativeText] = useState<{
@@ -810,9 +908,7 @@ function PrepareLiveShellContent({
 
   currentFieldsRef.current = fields;
 
-  const backHref = isTemplate
-    ? "/templates"
-    : `/envelopes/${envelopeId}/signers`;
+  const backHref = isTemplate ? "/templates" : `/envelopes/${envelopeId}`;
 
   const pageCount = record.pages.length;
   const previewFields =
@@ -1363,7 +1459,7 @@ function PrepareLiveShellContent({
 
     try {
       const currentSignature = serializeFieldRequest(fields);
-      let redirectPath = `/envelopes/${envelopeId}/review`;
+      let redirectPath = `/envelopes/${envelopeId}/signers`;
 
       // Also when the fields match the saved list but a save is still on
       // its way: it may carry an edit the sender has since undone, so the
@@ -1488,9 +1584,17 @@ function PrepareLiveShellContent({
   return (
     <CanvasShell
       backHref={backHref}
-      backLabel={preview ? "Edit fields" : template ? "Settings" : "Back"}
+      backLabel={
+        preview ? "Edit fields" : template ? "Settings" : "Save & close"
+      }
       nextDisabled={template ? Boolean(preview && choiceProblem) : !canContinue}
-      nextLabel={template ? (preview ? "Save template" : "Preview") : "Next →"}
+      nextLabel={
+        template
+          ? preview
+            ? "Save template"
+            : "Preview"
+          : "Continue to signers"
+      }
       nextLoading={isContinuing}
       onBack={(event) => void handleBack(event)}
       onNext={handleContinue}
@@ -1501,7 +1605,7 @@ function PrepareLiveShellContent({
             : "2 of 3 · Add fields"
           : preview
             ? "Preview"
-            : "Step 3 of 4"
+            : "Step 2 of 4 · Place or edit fields"
       }
       title={record.title}
     >
@@ -1576,6 +1680,18 @@ function PrepareLiveShellContent({
                       );
                     })}
                   </div>
+                  {!template && (
+                    <>
+                      <p className="text-xs text-(--secondary)">
+                        Assign fields to roles now; names and emails come next.
+                      </p>
+                      <AddRecipientRole
+                        envelopeId={envelopeId}
+                        onAdded={onRoleAdded}
+                        disabled={!canAddRole || isContinuing}
+                      />
+                    </>
+                  )}
                 </section>{" "}
                 <section className="panel space-y-3 rounded-[1.25rem] p-3">
                   <p className="section-eyebrow px-1">Fields</p>
@@ -1641,6 +1757,7 @@ function PrepareLiveShellContent({
         )}
 
         <section className="flex min-w-0 flex-col gap-4 p-4 sm:p-5">
+          {!template && <StepIndicator current={2} steps={ENVELOPE_STEPS} />}
           {template && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <a
@@ -1987,6 +2104,13 @@ function PrepareLiveShellContent({
                     ))}
                   </select>
                 </label>
+                {!template && (
+                  <AddRecipientRole
+                    envelopeId={envelopeId}
+                    onAdded={onRoleAdded}
+                    disabled={!canAddRole || isContinuing}
+                  />
+                )}
                 <Button
                   className="min-h-12"
                   onClick={() => setIsMobileToolsOpen(true)}
@@ -2001,10 +2125,10 @@ function PrepareLiveShellContent({
           )}
 
           {/* Not a status region: the page has one, for "Saved". */}
-          {template && preview && missingSignatureSigner && (
+          {((template && preview) || !template) && missingSignatureSigner && (
             <p className="notice notice-warning">
-              You can save this layout now. Add a signature for{" "}
-              {missingSignatureSigner.name} before sending.
+              Add a signature for {missingSignatureSigner.name} before
+              continuing.
             </p>
           )}
           {choiceProblemMessage ? (

@@ -1,3 +1,8 @@
+import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
 import { expect, test, type Page } from "@playwright/test";
 
 import { signInAsAdministrator } from "./support/admin-session";
@@ -34,12 +39,12 @@ test("the envelope page gives its times in the reader's own time zone", async ({
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Read in two time zones");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
 
     await page.getByLabel("Signer 1 name").fill("Zadie Zone");
     await page.getByLabel("Signer 1 email").fill("zadie.zone@example.com");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     await page.getByRole("button", { exact: true, name: "Signature" }).click();
@@ -51,7 +56,7 @@ test("the envelope page gives its times in the reader's own time zone", async ({
       position: { x: box!.width * 0.3, y: box!.height * 0.6 },
     });
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
     await page.getByRole("button", { name: "Send envelope" }).click();
 

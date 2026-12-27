@@ -37,10 +37,6 @@ export default async function PrepareEnvelopePage({
     if (record.status !== "draft") {
       redirect(`/envelopes/${id}`);
     }
-
-    if (record.signers.length === 0) {
-      redirect(`/envelopes/${id}/signers`);
-    }
   }
 
   return (

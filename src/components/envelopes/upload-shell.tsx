@@ -42,7 +42,7 @@ import {
   validateEnvelopeTitle,
 } from "@/lib/upload-validation";
 
-const envelopeSteps = ["Upload", "Signers", "Place fields", "Review"];
+import { ENVELOPE_STEPS as envelopeSteps } from "@/lib/envelope-workflow";
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 
 type UploadErrorCode = "invalid-type" | "preview-unavailable" | "too-large";
@@ -182,7 +182,8 @@ function UploadShellLayout({
                       Uploading...
                     </p>
                     <p className="text-sm leading-6 text-(--secondary)">
-                      Validating the PDF before you continue to signer setup.
+                      Validating the PDF before you continue to the field
+                      editor.
                     </p>
                   </div>
                 </>
@@ -267,7 +268,7 @@ function UploadShellLayout({
               loading={isSubmitting}
               onClick={onContinue}
             >
-              Next -&gt;
+              Continue to fields
             </ShellButton>
           </div>
         </div>

@@ -4,6 +4,7 @@ import { ReviewShell } from "@/components/envelopes/review-shell";
 import { getAuthSession } from "@/lib/auth/server";
 import { getDb } from "@/lib/db/connection";
 import { getReviewEnvelopeDataForUser } from "@/lib/envelopes";
+import { isDraftRoleEmail } from "@/lib/envelope-workflow";
 import { automaticGmailConfigured } from "@/lib/services/email";
 
 type ReviewPageProps = {
@@ -37,6 +38,8 @@ export default async function ReviewPage({ params }: ReviewPageProps) {
     if (reviewRecord.status !== "draft") {
       redirect(`/envelopes/${id}`);
     }
+    if (reviewRecord.signers.some((signer) => isDraftRoleEmail(signer.email)))
+      redirect(`/envelopes/${id}/signers`);
   }
 
   return (

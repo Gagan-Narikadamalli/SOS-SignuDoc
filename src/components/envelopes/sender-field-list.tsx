@@ -40,8 +40,8 @@ export function SenderFieldList({
       </div>
       <p className="text-xs leading-5 text-(--secondary)">
         {template
-          ? "Defaults are saved in the template. Save a descriptive name in Field settings to enable AI and link matching names."
-          : "Edit any value once to update its linked boxes. Only named fields are eligible for AI."}
+          ? "Defaults are saved in the template. Save a descriptive name in Field settings to enable chat updates and link matching names."
+          : "Edit any value once to update its linked boxes. Only named fields are eligible for chat automation."}
       </p>
       {groups.length > 4 && !query && (
         <input

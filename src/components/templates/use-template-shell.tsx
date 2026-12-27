@@ -6,14 +6,6 @@ import { getSignerPalette } from "@/components/envelopes/signer-palette";
 import { ShellButton } from "@/components/shared/form-shell";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusPanel } from "@/components/shared/status-panel";
-import {
-  describeEmailProblem,
-  describeNameProblem,
-} from "@/lib/recipient-validation";
-import {
-  duplicateSignerEmailMessage,
-  signerIdentityKey,
-} from "@/lib/schemas/signer";
 import type { PersonalTemplateData } from "@/lib/templates";
 
 import {
@@ -37,79 +29,14 @@ type UseTemplateShellProps = {
   template?: PersonalTemplateData;
 };
 
-type Person = {
-  email: string;
-  name: string;
-};
-
-type PersonErrors = {
-  email?: string;
-  name?: string;
-};
-
 const genericError = "Something went wrong. Please try again.";
 
-function findErrors(
-  people: readonly Person[],
-  roles: readonly { name: string; step?: number }[],
-): PersonErrors[] {
-  // The roles' steps of the signing order. A template saved before steps
-  // existed has none, and its people sign one after the other.
-  const steps = roles.every((role) => role.step !== undefined)
-    ? roles.map((role) => role.step)
-    : people.map((_, index) => index + 1);
-
-  // Two people may share an address when their names differ.
-  const personCounts = new Map<string, number>();
-
-  for (const person of people) {
-    if (person.email.trim()) {
-      const key = signerIdentityKey(person);
-
-      personCounts.set(key, (personCounts.get(key) ?? 0) + 1);
-    }
-  }
-
-  return people.map((person, index) => {
-    const errors: PersonErrors = {};
-    const email = person.email.trim().toLowerCase();
-    // People who share an address sign one after the other, so each gets
-    // their own email in turn: never in the same step.
-    const sameStepIndex = people.findIndex(
-      (other, otherIndex) =>
-        otherIndex < index &&
-        steps[otherIndex] === steps[index] &&
-        other.email.trim().toLowerCase() === email,
-    );
-
-    const nameProblem = describeNameProblem(person.name);
-    const emailProblem = describeEmailProblem(person.email);
-
-    if (nameProblem) {
-      errors.name = nameProblem;
-    }
-
-    if (emailProblem) {
-      errors.email = emailProblem;
-    } else if ((personCounts.get(signerIdentityKey(person)) ?? 0) > 1) {
-      errors.email = duplicateSignerEmailMessage;
-    } else if (email.length > 0 && sameStepIndex >= 0) {
-      errors.email = `${roles[sameStepIndex]?.name ?? "Another signer"} has this address too and signs at the same time. People who share an address sign one after the other, so use a different address here.`;
-    }
-
-    return errors;
-  });
-}
-
-/** Names a person for each role of a template and starts a draft from it. */
+/** Personalizes a template before placing fields and assigning recipients. */
 export function UseTemplateShell({
   errorMessage,
   template,
 }: UseTemplateShellProps) {
   const [title, setTitle] = useState(template?.name ?? "");
-  const [people, setPeople] = useState<Person[]>(() =>
-    (template?.roles ?? []).map(() => ({ email: "", name: "" })),
-  );
   const [showErrors, setShowErrors] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -272,20 +199,9 @@ export function UseTemplateShell({
     input?.scrollIntoView({ block: "nearest" });
   }
 
-  const errors = findErrors(people, template.roles);
   const titleError =
     title.trim().length === 0 ? "Give the envelope a title" : undefined;
-  const canSubmit =
-    !titleError && errors.every((error) => !error.name && !error.email);
-
-  function updatePerson(index: number, patch: Partial<Person>) {
-    setSubmitError(null);
-    setPeople((current) =>
-      current.map((person, personIndex) =>
-        personIndex === index ? { ...person, ...patch } : person,
-      ),
-    );
-  }
+  const canSubmit = !titleError;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -302,7 +218,7 @@ export function UseTemplateShell({
     try {
       const response = await fetch(`/api/templates/${template.id}/use`, {
         body: JSON.stringify({
-          signers: people,
+          deferRecipients: true,
           title,
           personalization: {
             revision: template.revision,
@@ -352,8 +268,8 @@ export function UseTemplateShell({
             {template.name}
           </h1>
           <p className="mt-1 text-xs text-(--secondary)">
-            Personalize a separate document, add recipients, then review and
-            send.
+            Personalize this copy, edit its field layout, then add signers and
+            review.
           </p>
         </div>
         <div className="flex gap-2">
@@ -365,7 +281,7 @@ export function UseTemplateShell({
             Cancel
           </ShellButton>
           <ShellButton loading={isSubmitting} type="submit">
-            {isSubmitting ? "Creating..." : "Create draft"}
+            {isSubmitting ? "Creating..." : "Continue to field editor"}
           </ShellButton>
         </div>
       </div>
@@ -440,9 +356,6 @@ export function UseTemplateShell({
                 ? senderVariableKey(selectedField.prefillKey)
                 : undefined
             }
-            recipientName={
-              people.length === 1 ? people[0]?.name.trim() : undefined
-            }
             onValue={(key, value) => {
               setFinal(false);
               commitValues((prev) => new Map(prev).set(key, value));
@@ -457,113 +370,29 @@ export function UseTemplateShell({
               Restore template values
             </button>
           )}
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <h2 className="text-lg font-extrabold text-(--fg)">Recipients</h2>
-              <p className="text-sm leading-6 text-(--secondary)">
-                They receive the document in this order. The fields are already
-                placed for each of them.
-              </p>
-            </div>
-
-            <ol className="space-y-3">
+          <div className="space-y-2">
+            <h2 className="text-sm font-bold">Recipient roles</h2>
+            <p className="text-xs text-(--secondary)">
+              Name and email are entered after the fields are ready.
+            </p>
+            <ul className="flex flex-wrap gap-2">
               {template.roles.map((role, index) => {
                 const palette = getSignerPalette(index);
-                const person = people[index] ?? { email: "", name: "" };
-                const nameError = showErrors ? errors[index]?.name : undefined;
-                const emailError = showErrors
-                  ? errors[index]?.email
-                  : undefined;
-
                 return (
-                  <li className="well p-3" key={role.id}>
-                    <span
-                      className="pill"
-                      style={{
-                        backgroundColor: palette.tint,
-                        color: palette.color,
-                      }}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="size-2 rounded-full"
-                        style={{ backgroundColor: palette.color }}
-                      />
-                      {role.step ?? index + 1}. {role.name}
-                    </span>
-                    {index > 0 &&
-                    role.step !== undefined &&
-                    template.roles[index - 1]?.step === role.step ? (
-                      <p className="mt-2 text-[0.8125rem] leading-5 text-(--secondary)">
-                        Signs at the same time as{" "}
-                        {template.roles[index - 1]?.name}.
-                      </p>
-                    ) : null}
-                    {role.kind === "approver" ? (
-                      <p className="mt-2 text-[0.8125rem] leading-5 text-(--secondary)">
-                        Approves or rejects the document, with no fields.
-                      </p>
-                    ) : null}
-
-                    <div className="mt-3 grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-1">
-                      <label className="grid auto-rows-min gap-1.5">
-                        <span className="text-[0.8125rem] font-semibold text-(--secondary)">
-                          Name
-                        </span>
-                        <input
-                          aria-invalid={nameError ? true : undefined}
-                          aria-label={`${role.name} name`}
-                          className="field-input"
-                          disabled={isSubmitting}
-                          maxLength={120}
-                          onChange={(event) =>
-                            updatePerson(index, { name: event.target.value })
-                          }
-                          placeholder="Jane Smith"
-                          type="text"
-                          value={person.name}
-                        />
-                        {nameError ? (
-                          <span
-                            className="text-xs font-semibold text-(--danger)"
-                            role="alert"
-                          >
-                            {nameError}
-                          </span>
-                        ) : null}
-                      </label>
-
-                      <label className="grid auto-rows-min gap-1.5">
-                        <span className="text-[0.8125rem] font-semibold text-(--secondary)">
-                          Email
-                        </span>
-                        <input
-                          aria-invalid={emailError ? true : undefined}
-                          aria-label={`${role.name} email`}
-                          className="field-input"
-                          disabled={isSubmitting}
-                          maxLength={320}
-                          onChange={(event) =>
-                            updatePerson(index, { email: event.target.value })
-                          }
-                          placeholder="jane@company.com"
-                          type="email"
-                          value={person.email}
-                        />
-                        {emailError ? (
-                          <span
-                            className="text-xs font-semibold text-(--danger)"
-                            role="alert"
-                          >
-                            {emailError}
-                          </span>
-                        ) : null}
-                      </label>
-                    </div>
+                  <li
+                    className="pill"
+                    key={role.id}
+                    style={{
+                      backgroundColor: palette.tint,
+                      color: palette.color,
+                    }}
+                  >
+                    {role.name}
+                    {role.kind === "approver" ? " · Approver" : ""}
                   </li>
                 );
               })}
-            </ol>
+            </ul>
           </div>
 
           {signerFields.length > 0 && (
@@ -591,8 +420,8 @@ export function UseTemplateShell({
             </details>
           )}
           <p className="text-xs leading-5 text-(--secondary)">
-            Create draft saves a separate copy. You can still review it before
-            sending.
+            Your changes are saved to a separate document. The reusable template
+            stays unchanged.
           </p>
         </div>
         <section className="flex min-h-0 min-w-0 flex-col rounded-2xl bg-slate-200/60 p-2">

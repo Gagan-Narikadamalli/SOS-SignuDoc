@@ -1,3 +1,4 @@
+import { draftRoleEmail, isDraftRoleEmail } from "./envelope-workflow.ts";
 import { senderVariables, senderVariableProblem } from "./sender-variables.ts";
 import { randomUUID } from "node:crypto";
 
@@ -23,7 +24,7 @@ import {
   findChoiceFieldProblem,
   type SelectionRule,
 } from "./field-choices.ts";
-import { idSchema } from "./schemas/common.ts";
+import { idSchema, nameSchema } from "./schemas/common.ts";
 import {
   changeDeadlineResponseSchema,
   changeRemindersResponseSchema,
@@ -160,6 +161,7 @@ import { type DateFormat } from "./signing-date.ts";
 import { createRecipientDownloadLink } from "./downloads.ts";
 
 type CreateDraftEnvelopeOptions = {
+  prepareFirst?: boolean;
   database?: DbPool;
   storageService?: StorageService;
 };
@@ -436,6 +438,7 @@ export type ReviewEnvelopeData = {
 };
 
 export type DraftSignerStepSigner = {
+  fieldCount?: number;
   email: string;
   /** Set on the signers step only. */
   hasAccessCode?: boolean;
@@ -463,6 +466,7 @@ export type DraftSignerStepData = {
 };
 
 export type PrepareEnvelopeData = {
+  maxSigners?: number;
   envelopeId: string;
   fields: readonly FieldRecord[];
   /** Sent back with each save, so a save from an older page is refused. */
@@ -671,6 +675,7 @@ export async function createDraftEnvelope(
   {
     database = getDb(),
     storageService = createStorageService(),
+    prepareFirst = false,
   }: CreateDraftEnvelopeOptions = {},
 ): Promise<DraftEnvelopeResult> {
   const importedPdf = await importPdfDocument({
@@ -787,6 +792,8 @@ export async function createDraftEnvelope(
           ],
         );
       }
+
+      if (prepareFirst) await insertDraftRole(tx, envelopeId, "Signer 1", 1, 1);
 
       await recordAuditEvent(
         {
@@ -1167,7 +1174,7 @@ export function buildCreateEnvelopeResponse(
   return envelopeCreateResponseSchema.parse({
     envelopeId: result.envelope.id,
     pageCount: result.envelope.pageCount,
-    redirectPath: `/envelopes/${result.envelope.id}/signers`,
+    redirectPath: `/envelopes/${result.envelope.id}/prepare`,
     sourcePdfFilename: result.envelope.sourcePdfFilename,
     sourcePdfSizeBytes: result.envelope.sourcePdfSizeBytes,
     title: result.envelope.title,
@@ -1753,6 +1760,11 @@ function describeSigningOrderProblem(
   signers: readonly PersistedSignerRecord[],
   fieldsBySigner: ReadonlyMap<string, readonly FieldRecord[]>,
 ): string | null {
+  const unassigned = signers.find((signer) => isDraftRoleEmail(signer.email));
+  if (unassigned) {
+    return `Enter the recipient name and email for ${unassigned.name} on the Signers step before sending.`;
+  }
+
   if (!signers.some((signer) => signer.role !== "approver")) {
     return "Add at least one signer. Approvers approve or reject, so someone else has to sign.";
   }
@@ -2471,6 +2483,9 @@ export async function getDraftSignerStepDataForUser(
   }
 
   const checks = await listSignerCheckSettings(envelopeId, database);
+  const placed =
+    (await listFieldsForEnvelopeIds([envelopeId], database)).get(envelopeId) ??
+    [];
 
   return {
     copyRecipients: await listCopyRecipientsForEnvelopeId(envelopeId, database),
@@ -2481,6 +2496,8 @@ export async function getDraftSignerStepDataForUser(
       (signer) => ({
         email: signer.email,
         hasAccessCode: checks.get(signer.id)?.hasAccessCode ?? false,
+        fieldCount: placed.filter((field) => field.signerId === signer.id)
+          .length,
         id: signer.id,
         name: signer.name,
         order: signer.signOrder,
@@ -2682,6 +2699,7 @@ export async function getPrepareEnvelopeDataForUser(
   return {
     envelopeId,
     fields: fieldsByEnvelope.get(envelopeId) ?? [],
+    maxSigners: getMaxSignersPerEnvelope(),
     fieldsRevision,
     pageCount: envelope.pageCount,
     pages,
@@ -4837,9 +4855,68 @@ export async function replaceDraftEnvelopeFields(
     envelopeId,
     fields,
     fieldsRevision,
-    redirectPath: `/envelopes/${envelopeId}/review`,
+    redirectPath: `/envelopes/${envelopeId}/signers`,
     updatedAt,
   }) as ReplaceDraftFieldsResult;
+}
+
+async function insertDraftRole(
+  tx: DbExecutor,
+  envelopeId: string,
+  name: string,
+  order: number,
+  step: number,
+): Promise<DraftSignerStepSigner> {
+  const id = randomUUID();
+  const email = draftRoleEmail(id);
+  const now = Math.floor(Date.now() / 1000);
+  await tx.query(
+    `INSERT INTO signers (id, envelope_id, name, email, sign_order, status, role,
+      created_at, updated_at, signing_step)
+      VALUES ($1, $2, $3, $4, $5, 'pending', 'signer', $6, $6, $7)`,
+    [id, envelopeId, name, email, order, now, step],
+  );
+  return { id, name, email, order, step, role: "signer" };
+}
+
+/** Appends a role for field placement, without collecting contact details. */
+export async function addDraftRecipientRole(
+  userId: string,
+  envelopeId: string,
+  name: string | undefined,
+  database: DbPool = getDb(),
+): Promise<DraftSignerStepSigner> {
+  const envelope = await getEnvelopeByIdForUser(userId, envelopeId, database);
+  if (!envelope) throw new EnvelopeMutationError("Envelope not found.", 404);
+  if (envelope.status !== "draft")
+    throw new EnvelopeMutationError(
+      "Only draft envelopes can be updated.",
+      409,
+    );
+  return withTransaction(async (tx) => {
+    await lockDraftEnvelope(userId, envelopeId, tx);
+    const signers = await listSignersForEnvelopeId(envelopeId, tx);
+    if (signers.length >= getMaxSignersPerEnvelope()) {
+      throw new EnvelopeMutationError(
+        describeSignerLimit(getMaxSignersPerEnvelope()),
+        400,
+      );
+    }
+    const order = Math.max(0, ...signers.map((signer) => signer.signOrder)) + 1;
+    const step = Math.max(0, ...signers.map(signingStepOf)) + 1;
+    const role = await insertDraftRole(
+      tx,
+      envelopeId,
+      name?.trim() ? nameSchema.parse(name) : `Signer ${order}`,
+      order,
+      step,
+    );
+    await tx.query("UPDATE envelopes SET updated_at = $1 WHERE id = $2", [
+      Math.floor(Date.now() / 1000),
+      envelopeId,
+    ]);
+    return role;
+  }, database);
 }
 
 export async function replaceDraftEnvelopeSigners(
@@ -4847,8 +4924,21 @@ export async function replaceDraftEnvelopeSigners(
   envelopeId: string,
   input: unknown,
   database: DbPool = getDb(),
+  { allowDraftRoles = false }: { allowDraftRoles?: boolean } = {},
 ): Promise<ReplaceDraftSignersResult> {
   const parsedInput = replaceSignersSchema.parse(input);
+  if (
+    (!allowDraftRoles &&
+      parsedInput.signers.some((signer) => isDraftRoleEmail(signer.email))) ||
+    parsedInput.copyRecipients?.some((recipient) =>
+      isDraftRoleEmail(recipient.email),
+    )
+  ) {
+    throw new EnvelopeMutationError(
+      "Enter a real recipient email address.",
+      400,
+    );
+  }
   const envelope = await getEnvelopeByIdForUser(userId, envelopeId, database);
 
   if (!envelope) {
@@ -5182,7 +5272,7 @@ export async function replaceDraftEnvelopeSigners(
       name,
     })),
     envelopeId,
-    redirectPath: `/envelopes/${envelopeId}/prepare`,
+    redirectPath: `/envelopes/${envelopeId}/review`,
     signers: (await listSignersForEnvelopeId(envelopeId, database)).map(
       (signer) => ({
         email: signer.email,
@@ -5408,7 +5498,9 @@ export async function prepareManualCompletionDrafts(
       [envelopeId],
     );
     const signingAddresses = new Set(
-      recipients.filter((r) => r.role === "signer").map((r) => r.email.trim().toLowerCase()),
+      recipients
+        .filter((r) => r.role === "signer")
+        .map((r) => r.email.trim().toLowerCase()),
     );
     const drafts = [];
     for (const recipient of recipients) {
@@ -5416,7 +5508,9 @@ export async function prepareManualCompletionDrafts(
         { envelopeId, signerId: recipient.id, fileType: "signed" },
         { database: tx },
       );
-      const evidence = signingAddresses.has(recipient.email.trim().toLowerCase())
+      const evidence = signingAddresses.has(
+        recipient.email.trim().toLowerCase(),
+      )
         ? null
         : await createRecipientDownloadLink(
             { envelopeId, signerId: recipient.id, fileType: "evidence" },

@@ -1,3 +1,8 @@
+import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 
@@ -412,7 +417,7 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
     await page.getByLabel("Envelope title").fill(ENVELOPE_TITLE);
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
     await expect(page.getByText("sample.pdf")).toBeVisible();
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
 
     envelopeId = /\/envelopes\/([^/]+)\/signers$/.exec(page.url())?.[1] ?? "";
@@ -439,7 +444,7 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
     );
     const ownCode = choice("Ask for an access code you give them yourself");
     const saveAndReopen = async () => {
-      await page.getByRole("button", { name: "Next →" }).click();
+      await saveRecipientsAndEditFields(page);
       await expect(page).toHaveURL(/\/prepare$/);
       await page.goto(`/envelopes/${envelopeId}/signers`);
     };
@@ -453,7 +458,9 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
     await expect(
       page.getByText("Type the code you will give them"),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Continue to review" }),
+    ).toBeDisabled();
     await accessCode.fill("4444");
     await saveAndReopen();
     await expect(ownCode).toBeChecked();
@@ -468,7 +475,7 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
     await none.check();
     await saveAndReopen();
     await expect(none).toBeChecked();
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
   });
 
@@ -503,7 +510,9 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
     await placeField("Dropdown", 0.5, 0.3);
 
     // Until a dropdown has choices the draft is saved but cannot go on.
-    await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Continue to signers" }),
+    ).toBeDisabled();
     await page
       .getByRole("textbox", { name: "Choices" })
       .fill("Monthly\nYearly");
@@ -535,8 +544,10 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
       page.getByRole("textbox", { name: "What this button means" }),
     ).toHaveValue("No");
     await page.setViewportSize({ height: 900, width: 1440 });
-    await expect(page.getByRole("button", { name: "Next →" })).toBeEnabled();
-    await page.getByRole("button", { name: "Next →" }).click();
+    await expect(
+      page.getByRole("button", { name: "Continue to signers" }),
+    ).toBeEnabled();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
   });
 
@@ -787,9 +798,15 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
     await page.getByRole("link", { name: "Use template" }).click();
     await expect(page).toHaveURL(/\/templates\/[^/]+\/use$/);
     await page.getByLabel("Envelope title").fill("Works agreement, phase 2");
-    await page.getByLabel("Contractor name").fill("Sasha Second");
-    await page.getByLabel("Contractor email").fill(secondSignerEmail);
-    await page.getByRole("button", { name: "Create draft" }).click();
+    await page
+      .getByRole("button", { name: "Continue to field editor" })
+      .click();
+    await expect(page).toHaveURL(/\/prepare$/);
+    await page.getByRole("button", { name: "Continue to signers" }).click();
+    await expect(page).toHaveURL(/\/signers$/);
+    await page.getByLabel("Signer 1 name").fill("Sasha Second");
+    await page.getByLabel("Signer 1 email").fill(secondSignerEmail);
+    await page.getByRole("button", { name: "Continue to review" }).click();
 
     // A new draft with the same fields, on the person named this time,
     // one click from being sent.
@@ -970,19 +987,21 @@ test("in Part 11 mode a verified account signs, with its password and a stated m
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Batch record 42");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
     envelopeId = /\/envelopes\/([^/]+)\/signers$/.exec(page.url())?.[1] ?? "";
 
     await page.getByLabel("Signer 1 name").fill(signerName);
     await page.getByLabel("Signer 1 email").fill(signerEmail);
     // No meaning, no way on.
-    await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Continue to review" }),
+    ).toBeDisabled();
     await page
       .getByLabel("Signer 1 signature meaning")
       .selectOption("approval");
     await expect(page.getByText("I approve this document.")).toBeVisible();
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     await page.getByRole("button", { exact: true, name: "Signature" }).click();
@@ -994,7 +1013,7 @@ test("in Part 11 mode a verified account signs, with its password and a stated m
       position: { x: box!.width * 0.3, y: box!.height * 0.6 },
     });
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
   });
 
@@ -1180,13 +1199,13 @@ test("a signer signs with a qualified signature in their own name, through the s
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Supply agreement");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
     envelopeId = /\/envelopes\/([^/]+)\/signers$/.exec(page.url())?.[1] ?? "";
 
     await page.getByLabel("Signer 1 name").fill(signerName);
     await page.getByLabel("Signer 1 email").fill(signerEmail);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     await page.getByRole("button", { exact: true, name: "Signature" }).click();
@@ -1198,7 +1217,7 @@ test("a signer signs with a qualified signature in their own name, through the s
       position: { x: box!.width * 0.3, y: box!.height * 0.6 },
     });
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
 
     await page.getByLabel("Signature type").selectOption("qualified");
@@ -1327,13 +1346,13 @@ test("a signer who declines is told the decline was recorded, not that the link 
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Terms to decline");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
     envelopeId = /\/envelopes\/([^/]+)\/signers$/.exec(page.url())?.[1] ?? "";
 
     await page.getByLabel("Signer 1 name").fill("Dana Decliner");
     await page.getByLabel("Signer 1 email").fill(signerEmail);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     await page.getByRole("button", { exact: true, name: "Signature" }).click();
@@ -1345,7 +1364,7 @@ test("a signer who declines is told the decline was recorded, not that the link 
       position: { x: box!.width * 0.3, y: box!.height * 0.6 },
     });
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
     await page.getByRole("button", { name: "Send envelope" }).click();
 
@@ -1604,12 +1623,12 @@ test("a long Text answer keeps the signing page within the window", async ({
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Form with a long answer");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
 
     await page.getByLabel("Signer 1 name").fill("Lee Longanswer");
     await page.getByLabel("Signer 1 email").fill(signerEmail);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     const placeField = async (tool: string, x: number, y: number) => {
@@ -1628,7 +1647,7 @@ test("a long Text answer keeps the signing page within the window", async ({
     await expect(page.getByRole("status")).toHaveText("Saved");
     await placeField("Text", 0.3, 0.4);
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
     await page.getByRole("button", { name: "Send envelope" }).click();
 
@@ -1734,8 +1753,8 @@ test("with local disk storage a PDF just under 20 MB uploads, and a larger reque
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Large agreement");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
-    await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
+    await page.getByRole("button", { name: "Continue to fields" }).click();
+    await expect(page).toHaveURL(/\/envelopes\/[^/]+\/prepare$/);
   });
 
   await test.step("a request over the limit gets the size message", async () => {

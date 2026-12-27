@@ -117,12 +117,16 @@ export function validateAssistantProposal(
   return { message: parsed.message, changes };
 }
 
-/** A narrow, deterministic fallback for exact named assignments when no AI key is configured. */
+/** Deterministic matching for exact named assignments; never calls an AI provider. */
 export function explicitFieldProposal(
   prompt: string,
   variables: readonly Variable[],
 ): AssistantProposal | null {
-  const lines = prompt.trim().split(/\r?\n/).filter(Boolean);
+  const lines = prompt
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
   if (!lines.length) return null;
   const changes: { key: string; value: string; reason: string }[] = [];
   const seen = new Set<string>();
@@ -149,7 +153,7 @@ export function explicitFieldProposal(
     return validateAssistantProposal(
       {
         message:
-          "Quick fill matched the exact field names you entered. OpenAI is not configured, so only direct assignments are available. Review the values before applying.",
+          "Matched your saved field names using built-in field matching. No AI API was used. Review the values before applying.",
         changes,
       },
       variables,

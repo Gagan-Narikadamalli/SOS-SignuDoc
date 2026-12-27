@@ -1,4 +1,5 @@
 "use client";
+import { isDraftRoleEmail } from "@/lib/envelope-workflow";
 
 import {
   CheckIcon,
@@ -274,10 +275,12 @@ export function EnvelopeDetailShell({
   const reminderIntervalDays = isEmbedded
     ? null
     : (record.reminderIntervalDays ?? null);
-  const canChangeReminders = !record.manualDelivery && canEditAutomaticReminders({
-    delivery: record.delivery,
-    isOwnEnvelope,
-  });
+  const canChangeReminders =
+    !record.manualDelivery &&
+    canEditAutomaticReminders({
+      delivery: record.delivery,
+      isOwnEnvelope,
+    });
   const remindersText = describeAutomaticReminders({
     delivery: record.delivery,
     reminderIntervalDays,
@@ -309,17 +312,37 @@ export function EnvelopeDetailShell({
   }
 
   async function handlePrepareGmailDrafts(completion = false) {
-    if (!completion && !window.confirm("Prepare new signing links for the current signers? This invalidates their earlier signing links.")) return;
+    if (
+      !completion &&
+      !window.confirm(
+        "Prepare new signing links for the current signers? This invalidates their earlier signing links.",
+      )
+    )
+      return;
     setActionError(null);
     setIsSendingReminder(true);
     try {
-      const response = await fetch(`/api/envelopes/${envelopeId}/gmail-drafts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: completion ? "completion" : "invitation" }) });
+      const response = await fetch(
+        `/api/envelopes/${envelopeId}/gmail-drafts`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            kind: completion ? "completion" : "invitation",
+          }),
+        },
+      );
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Unable to prepare drafts.");
+      if (!response.ok)
+        throw new Error(payload.error ?? "Unable to prepare drafts.");
       setGmailDrafts(payload.drafts);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Unable to prepare drafts.");
-    } finally { setIsSendingReminder(false); }
+      setActionError(
+        error instanceof Error ? error.message : "Unable to prepare drafts.",
+      );
+    } finally {
+      setIsSendingReminder(false);
+    }
   }
 
   async function handleSendReminder() {
@@ -708,17 +731,48 @@ export function EnvelopeDetailShell({
                   Void envelope
                 </ShellButton>
                 <ShellButton
-                  disabled={!activeSigner || (record.manualDelivery ? isExpired : reminderLimited)}
+                  disabled={
+                    !activeSigner ||
+                    (record.manualDelivery ? isExpired : reminderLimited)
+                  }
                   loading={isSendingReminder}
-                  onClick={record.manualDelivery ? () => handlePrepareGmailDrafts() : handleSendReminder}
+                  onClick={
+                    record.manualDelivery
+                      ? () => handlePrepareGmailDrafts()
+                      : handleSendReminder
+                  }
                 >
-                  {record.manualDelivery ? "Prepare Gmail drafts" : "Send reminder"}
+                  {record.manualDelivery
+                    ? "Prepare Gmail drafts"
+                    : "Send reminder"}
                 </ShellButton>
               </>
             ) : null}
 
-            {record.manualDelivery && isOwnEnvelope && activeRecord.status === "sent" ? <div className="w-full text-sm text-(--secondary)">Gmail delivery is manual. Waiting means a signing link is available, not that email delivery is confirmed. {gmailDrafts ? <GmailDraftList drafts={gmailDrafts} /> : null}</div> : null}
-            {record.manualDelivery && isOwnEnvelope && activeRecord.status === "completed" ? <div className="w-full text-sm text-(--secondary)">Signers get the signed PDF. Copy recipients and approvers also get a certificate. <ShellButton onClick={() => handlePrepareGmailDrafts(true)} loading={isSendingReminder}>Prepare completed-copy emails</ShellButton>{gmailDrafts ? <GmailDraftList drafts={gmailDrafts} /> : null}</div> : null}
+            {record.manualDelivery &&
+            isOwnEnvelope &&
+            activeRecord.status === "sent" ? (
+              <div className="w-full text-sm text-(--secondary)">
+                Gmail delivery is manual. Waiting means a signing link is
+                available, not that email delivery is confirmed.{" "}
+                {gmailDrafts ? <GmailDraftList drafts={gmailDrafts} /> : null}
+              </div>
+            ) : null}
+            {record.manualDelivery &&
+            isOwnEnvelope &&
+            activeRecord.status === "completed" ? (
+              <div className="w-full text-sm text-(--secondary)">
+                Signers get the signed PDF. Copy recipients and approvers also
+                get a certificate.{" "}
+                <ShellButton
+                  onClick={() => handlePrepareGmailDrafts(true)}
+                  loading={isSendingReminder}
+                >
+                  Prepare completed-copy emails
+                </ShellButton>
+                {gmailDrafts ? <GmailDraftList drafts={gmailDrafts} /> : null}
+              </div>
+            ) : null}
             {activeRecord.status === "completed" ? (
               <>
                 <ShellButton
@@ -972,7 +1026,9 @@ export function EnvelopeDetailShell({
                             {signer.name}
                           </p>
                           <p className="truncate text-sm text-(--secondary)">
-                            {signer.email}
+                            {isDraftRoleEmail(signer.email)
+                              ? "Recipient not assigned"
+                              : signer.email}
                           </p>
                         </div>
 

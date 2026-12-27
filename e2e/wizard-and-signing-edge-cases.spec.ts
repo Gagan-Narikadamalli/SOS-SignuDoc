@@ -1,4 +1,9 @@
 import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
+import {
   type Browser,
   expect,
   type Locator,
@@ -23,7 +28,7 @@ async function startEnvelope(
   await page.goto("/envelopes/new");
   await page.getByLabel("Envelope title").fill(title);
   await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-  await page.getByRole("button", { name: "Next ->" }).click();
+  await uploadAndOpenSignerEditor(page);
   await expect(page).toHaveURL(/\/signers$/);
 
   for (const [index, signer] of signers.entries()) {
@@ -110,8 +115,7 @@ test("an edit undone while it is being saved is saved as undone, and Saving... c
     await writeSamplePdf(testInfo.outputPath("undo.pdf")),
     [signer],
   );
-  await page.getByRole("button", { name: "Next →" }).click();
-  await expect(page).toHaveURL(/\/prepare$/);
+  await saveRecipientsAndEditFields(page);
   await place(page, "Text", signer.name, 0.3);
 
   const required = page.getByRole("button", { exact: true, name: "Required" });
@@ -214,10 +218,10 @@ test("an edit undone while it is being saved is saved as undone, and Saving... c
     await page.getByRole("button", { exact: true, name: "Optional" }).click();
     // Next while the Required save is still held: the list on screen has to
     // be saved after it, not skipped because it matches the saved list.
-    await page.getByRole("button", { name: "Next →" }).click();
+    await page.getByRole("button", { name: "Continue to signers" }).click();
     await page.waitForTimeout(300);
     release();
-    await expect(page).toHaveURL(/\/review$/);
+    await expect(page).toHaveURL(/\/signers$/);
     await page.unrouteAll({ behavior: "wait" });
 
     await page.goto(prepareUrl);
@@ -245,11 +249,10 @@ test("approvers are counted apart from signers, and a shared step with one is no
   await page
     .getByRole("checkbox", { name: "Sign at the same time as Signer 1" })
     .check();
-  await page.getByRole("button", { name: "Next →" }).click();
-  await expect(page).toHaveURL(/\/prepare$/);
+  await saveRecipientsAndEditFields(page);
   await place(page, "Signature", sam.name, 0.3);
   await place(page, "Signature", pat.name, 0.5);
-  await page.getByRole("button", { name: "Next →" }).click();
+  await continueFieldsToReview(page);
   await expect(page).toHaveURL(/\/review$/);
 
   await expect(page.getByText("2 signers · 1 approver")).toBeVisible();
@@ -273,8 +276,7 @@ test("a number too long for its box is flagged while typing, and a decline reaso
       await writeSamplePdf(testInfo.outputPath("number.pdf")),
       [signer],
     );
-    await page.getByRole("button", { name: "Next →" }).click();
-    await expect(page).toHaveURL(/\/prepare$/);
+    await saveRecipientsAndEditFields(page);
     await place(page, "Signature", signer.name, 0.2);
     await place(page, "Number", signer.name, 0.4);
 
@@ -292,7 +294,7 @@ test("a number too long for its box is flagged while typing, and a decline reaso
       -before.height * 0.5,
     );
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await send(page);
   });
 
@@ -330,7 +332,7 @@ test("a name or address the server would refuse is marked beside its field (issu
 
   const name = page.getByLabel("Signer 1 name");
   const email = page.getByLabel("Signer 1 email");
-  const next = page.getByRole("button", { name: "Next →" });
+  const next = page.getByRole("button", { name: "Continue to review" });
 
   // The same rules as the server: Next stays off and the field says why,
   // instead of a page alert after the server refuses it.
@@ -349,5 +351,5 @@ test("a name or address the server would refuse is marked beside its field (issu
   await email.fill("avery@example.com");
   await expect(next).toBeEnabled();
   await next.click();
-  await expect(page).toHaveURL(/\/prepare$/);
+  await expect(page).toHaveURL(/\/review$/);
 });

@@ -1,3 +1,8 @@
+import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
 import { expect, test } from "@playwright/test";
 
 import { signInAsAdministrator } from "./support/admin-session";
@@ -23,12 +28,12 @@ test("a checkbox group asks the signer to tick exactly as many boxes as its rule
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("A checkbox group");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
 
     await page.getByLabel("Signer 1 name").fill("Cora Checkbox");
     await page.getByLabel("Signer 1 email").fill(SIGNER_EMAIL);
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
     await expect(
       page.getByRole("img", { name: "Rendered PDF page 1" }),
@@ -83,7 +88,7 @@ test("a checkbox group asks the signer to tick exactly as many boxes as its rule
     await expect(page.getByText("4 fields placed").first()).toBeVisible();
     await expect(page.getByRole("status")).toHaveText("Saved");
 
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
     await page.getByRole("button", { name: "Send envelope" }).click();
 

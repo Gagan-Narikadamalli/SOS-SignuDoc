@@ -1,3 +1,8 @@
+import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
 import { expect, test } from "@playwright/test";
 
 import { signInAsAdministrator } from "./support/admin-session";
@@ -23,7 +28,7 @@ test("an approver approves after the signer, and that finishes the envelope", as
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Needs an approval");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
 
     await page.getByLabel("Signer 1 name").fill(SIGNER.name);
@@ -32,7 +37,7 @@ test("an approver approves after the signer, and that finishes the envelope", as
     await page.getByLabel("Signer 2 name").fill(APPROVER.name);
     await page.getByLabel("Signer 2 email").fill(APPROVER.email);
     await page.getByLabel("Signer 2 role").selectOption("approver");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     // Only the signer gets fields; the approver is not offered.
@@ -51,7 +56,7 @@ test("an approver approves after the signer, and that finishes the envelope", as
       position: { x: box!.width * 0.3, y: box!.height * 0.3 },
     });
     await expect(page.getByRole("status")).toHaveText("Saved");
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
     await page.getByRole("button", { name: "Send envelope" }).click();
 

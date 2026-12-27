@@ -101,6 +101,7 @@ export async function POST(request: Request) {
       },
       {
         database: getDb(),
+        prepareFirst: true,
       },
     );
 

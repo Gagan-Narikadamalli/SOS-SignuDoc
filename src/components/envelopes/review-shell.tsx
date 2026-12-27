@@ -27,7 +27,10 @@ import {
 import { getSignerPalette } from "./signer-palette";
 import { GmailDraftList, type GmailDraft } from "./gmail-drafts";
 
-const envelopeSteps = ["Upload", "Signers", "Place fields", "Review"];
+import {
+  ENVELOPE_STEPS as envelopeSteps,
+  isDraftRoleEmail,
+} from "@/lib/envelope-workflow";
 const redirectDelayMs = 1200;
 const defaultSendErrorMessage = "Failed to send. Please try again.";
 
@@ -190,7 +193,9 @@ export function ReviewShell({
       setIsConfirmationOpen(false);
       if (payload?.manualDrafts?.length) {
         setGmailDrafts(payload.manualDrafts);
-        setNotice("Signing invitations prepared. Open each Gmail draft and click Send.");
+        setNotice(
+          "Signing invitations prepared. Open each Gmail draft and click Send.",
+        );
         setSendPhase("idle");
         return;
       }
@@ -254,7 +259,7 @@ export function ReviewShell({
             href: `/envelopes/${envelopeId}/prepare`,
             label: "Back to prepare",
           }}
-          description="Add signers and place fields before you review the final summary for this envelope."
+          description="Place fields and add signers before you review the final summary for this envelope."
           eyebrow="Incomplete draft"
           title="Nothing to review yet"
         />
@@ -285,7 +290,8 @@ export function ReviewShell({
   // those signers cannot sign at the same time.
   const providerLevelBlocked =
     signsAtTheSameTime && signatureLevel !== "simple";
-  const canSend = Boolean(record.canSend) && !providerLevelBlocked && !gmailDrafts;
+  const canSend =
+    Boolean(record.canSend) && !providerLevelBlocked && !gmailDrafts;
 
   return (
     <div className="space-y-5">
@@ -300,12 +306,21 @@ export function ReviewShell({
         <section className="notice notice-success" role="status">
           <p>{notice}</p>
           <p className="mt-0.5 font-medium text-(--secondary)">
-            {gmailDrafts ? "No emails have been sent automatically." : "Opening the envelope detail view..."}
+            {gmailDrafts
+              ? "No emails have been sent automatically."
+              : "Opening the envelope detail view..."}
           </p>
         </section>
       ) : null}
 
-      {gmailDrafts ? <section className="panel p-5 space-y-3"><GmailDraftList drafts={gmailDrafts} /><ShellButton href={`/envelopes/${envelopeId}`}>Continue to envelope</ShellButton></section> : null}
+      {gmailDrafts ? (
+        <section className="panel p-5 space-y-3">
+          <GmailDraftList drafts={gmailDrafts} />
+          <ShellButton href={`/envelopes/${envelopeId}`}>
+            Continue to envelope
+          </ShellButton>
+        </section>
+      ) : null}
 
       <section
         className="panel p-5 sm:p-8"
@@ -369,7 +384,9 @@ export function ReviewShell({
                               {signer.name}
                             </p>
                             <p className="truncate text-sm text-(--secondary)">
-                              {signer.email}
+                              {isDraftRoleEmail(signer.email)
+                                ? "Recipient not assigned"
+                                : signer.email}
                             </p>
                           </div>
                           <span
@@ -427,10 +444,22 @@ export function ReviewShell({
             ) : null}
 
             <p className="notice notice-accent mt-4 font-medium">
-              {manualEmail ? "Gmail draft mode: prepare secure signing links and send each message yourself. Automatic sending requires Gmail SMTP setup." : "Automatic Gmail delivery: invitations are sent when you confirm. Later signers are invited in order, and completed documents are emailed automatically."}
+              {manualEmail
+                ? "Gmail draft mode: prepare secure signing links and send each message yourself. Automatic sending requires Gmail SMTP setup."
+                : "Automatic Gmail delivery: invitations are sent when you confirm. Later signers are invited in order, and completed documents are emailed automatically."}
             </p>
 
-            {automaticEmail ? <label className="flex items-center gap-2 mt-3 text-sm"><input type="checkbox" checked={manualEmail} disabled={sendPhase === "sending" || Boolean(notice)} onChange={event=>setManualEmail(event.target.checked)} /> Use manual Gmail drafts instead</label> : null}
+            {automaticEmail ? (
+              <label className="flex items-center gap-2 mt-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={manualEmail}
+                  disabled={sendPhase === "sending" || Boolean(notice)}
+                  onChange={(event) => setManualEmail(event.target.checked)}
+                />{" "}
+                Use manual Gmail drafts instead
+              </label>
+            ) : null}
             <div className="well mt-4 p-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="grid gap-1.5">
@@ -458,7 +487,9 @@ export function ReviewShell({
                   </span>
                   <select
                     className="field-input"
-                    disabled={manualEmail || sendPhase === "sending" || Boolean(notice)}
+                    disabled={
+                      manualEmail || sendPhase === "sending" || Boolean(notice)
+                    }
                     onChange={(event) =>
                       setReminderDays(
                         event.target.value === "off"
@@ -478,7 +509,9 @@ export function ReviewShell({
                 </label>
               </div>
               <p className="mt-3 text-sm leading-6 text-(--secondary)">
-                {manualEmail ? "Signing links expire at the deadline. Prepare reminders and later invitations manually from the envelope." : "Signing links expire at the deadline. If enabled, reminders are sent to the current signers until they sign."}
+                {manualEmail
+                  ? "Signing links expire at the deadline. Prepare reminders and later invitations manually from the envelope."
+                  : "Signing links expire at the deadline. If enabled, reminders are sent to the current signers until they sign."}
               </p>
             </div>
 
@@ -525,10 +558,42 @@ export function ReviewShell({
           </article>
         </div>
 
-        {record.senderVariables?.length ? <section className="panel p-4 space-y-2"><p className="section-eyebrow">Sender variables</p>{record.senderVariables.map(variable=><div key={variable.key} className="flex items-start justify-between gap-3 border-b py-2"><span className="font-semibold">{variable.name}</span><span className="whitespace-pre-wrap break-all text-right">{variable.value || "Not filled"}</span></div>)}<ShellButton href={`/envelopes/${envelopeId}/prepare`}>Edit sender fields or open AI assistant</ShellButton></section> : null}
+        {record.senderVariables?.length ? (
+          <section className="panel p-4 space-y-2">
+            <p className="section-eyebrow">Sender variables</p>
+            {record.senderVariables.map((variable) => (
+              <div
+                key={variable.key}
+                className="flex items-start justify-between gap-3 border-b py-2"
+              >
+                <span className="font-semibold">{variable.name}</span>
+                <span className="whitespace-pre-wrap break-all text-right">
+                  {variable.value || "Not filled"}
+                </span>
+              </div>
+            ))}
+            <ShellButton href={`/envelopes/${envelopeId}/prepare`}>
+              Edit sender fields or open document assistant
+            </ShellButton>
+          </section>
+        ) : null}
         {disabledReason ? (
           <div className="notice notice-danger mt-5" role="alert">
             <p>{disabledReason}</p>
+            <div className="mt-2 flex gap-2">
+              <ShellButton
+                href={`/envelopes/${envelopeId}/prepare`}
+                variant="secondary"
+              >
+                Edit fields
+              </ShellButton>
+              <ShellButton
+                href={`/envelopes/${envelopeId}/signers`}
+                variant="secondary"
+              >
+                Edit signers
+              </ShellButton>
+            </div>
           </div>
         ) : null}
 
@@ -537,7 +602,13 @@ export function ReviewShell({
             href={`/envelopes/${envelopeId}/prepare`}
             variant="secondary"
           >
-            ← Back
+            Edit fields
+          </ShellButton>
+          <ShellButton
+            href={`/envelopes/${envelopeId}/signers`}
+            variant="secondary"
+          >
+            ← Back to signers
           </ShellButton>
           <ShellButton disabled={!canSend} onClick={openConfirmation}>
             {manualEmail ? "Prepare Gmail drafts" : "Send for signature"}
@@ -729,8 +800,15 @@ function SendConfirmationDialog({
             <DialogDescription asChild>
               <div className="space-y-3 text-sm leading-6 text-(--secondary)">
                 <p>
-                  &quot;{title}&quot; is for {describeSigningOrderPeople(signerCount, approverCount)}.{" "}
-                  {peopleCount === 1 || firstStepSize > 1 ? firstSignerName : `The first ${firstLabel} (${firstSignerName})`} {manualEmail ? "will have a Gmail draft ready to send manually." : "will receive an automatic signing invitation from the configured Gmail account."} The request expires in {deadlineDays} days.
+                  &quot;{title}&quot; is for{" "}
+                  {describeSigningOrderPeople(signerCount, approverCount)}.{" "}
+                  {peopleCount === 1 || firstStepSize > 1
+                    ? firstSignerName
+                    : `The first ${firstLabel} (${firstSignerName})`}{" "}
+                  {manualEmail
+                    ? "will have a Gmail draft ready to send manually."
+                    : "will receive an automatic signing invitation from the configured Gmail account."}{" "}
+                  The request expires in {deadlineDays} days.
                 </p>
                 {signatureType ? (
                   <p>
@@ -789,7 +867,13 @@ function SendConfirmationDialog({
               loading={isSending}
               onClick={onConfirm}
             >
-              {manualEmail ? (isSending ? "Preparing..." : "Prepare drafts") : (isSending ? "Sending..." : "Send now")}
+              {manualEmail
+                ? isSending
+                  ? "Preparing..."
+                  : "Prepare drafts"
+                : isSending
+                  ? "Sending..."
+                  : "Send now"}
             </ShellButton>
           </div>
         </div>

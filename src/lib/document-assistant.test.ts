@@ -99,7 +99,7 @@ test("rejects invented fields, repeated keys and unchanged values", () => {
 test("quick fill only matches exact saved names, never interprets or guesses missing data", () => {
   const variables = automationVariables(fields);
   const result = explicitFieldProposal(
-    "Change Employee name to Student\nPay: $25/hour",
+    "Change Employee name to Student\n  \n Pay: $25/hour  ",
     variables,
   );
   assert.deepEqual(

@@ -1,3 +1,4 @@
+import { isDraftRoleEmail } from "./envelope-workflow.ts";
 import { emailSchema, nameSchema } from "./schemas/common.ts";
 
 // The wizard's own checks of a recipient's name and email address. They
@@ -25,7 +26,7 @@ export function describeEmailProblem(email: string): string | null {
     return `Use ${String(MAX_RECIPIENT_EMAIL_LENGTH)} characters or fewer`;
   }
 
-  return emailSchema.safeParse(email).success
+  return !isDraftRoleEmail(email) && emailSchema.safeParse(email).success
     ? null
     : "Enter a valid email address";
 }

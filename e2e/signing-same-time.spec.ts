@@ -1,3 +1,8 @@
+import {
+  uploadAndOpenSignerEditor,
+  saveRecipientsAndEditFields,
+  continueFieldsToReview,
+} from "./support/envelope-workflow";
 import { expect, type Browser, test } from "@playwright/test";
 
 import { signInAsAdministrator } from "./support/admin-session";
@@ -67,7 +72,7 @@ test("two signers of one step sign in any order, then the next step is invited",
     await page.goto("/envelopes/new");
     await page.getByLabel("Envelope title").fill("Signing at the same time");
     await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-    await page.getByRole("button", { name: "Next ->" }).click();
+    await uploadAndOpenSignerEditor(page);
     await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
 
     for (const [index, signer] of SIGNERS.entries()) {
@@ -91,7 +96,7 @@ test("two signers of one step sign in any order, then the next step is invited",
     await expect(
       page.getByRole("checkbox", { name: "Sign at the same time as Signer 2" }),
     ).not.toBeChecked();
-    await page.getByRole("button", { name: "Next →" }).click();
+    await saveRecipientsAndEditFields(page);
     await expect(page).toHaveURL(/\/prepare$/);
 
     const placementTarget = page.getByLabel("Place Signature on page 1");
@@ -117,7 +122,7 @@ test("two signers of one step sign in any order, then the next step is invited",
       await expect(page.getByRole("status")).toHaveText("Saved");
     }
 
-    await page.getByRole("button", { name: "Next →" }).click();
+    await continueFieldsToReview(page);
     await expect(page).toHaveURL(/\/review$/);
     await expect(
       page.getByText("everyone numbered 1 receives an email", { exact: false }),

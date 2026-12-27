@@ -18,21 +18,15 @@ test("Back from Place fields keeps a field placed just before it", async ({
   await page.goto("/envelopes/new");
   await page.getByLabel("Envelope title").fill("Placed then back");
   await page.getByLabel("Upload PDF").setInputFiles(pdfPath);
-  await page.getByRole("button", { name: "Next ->" }).click();
-  await expect(page).toHaveURL(/\/envelopes\/[^/]+\/signers$/);
-
+  await page.getByRole("button", { name: "Continue to fields" }).click();
+  await expect(page).toHaveURL(/\/envelopes\/[^/]+\/prepare$/);
   const envelopeId =
-    /\/envelopes\/([^/]+)\/signers$/.exec(page.url())?.[1] ?? "";
-
-  await page.getByLabel("Signer 1 name").fill("Bailey Back");
-  await page.getByLabel("Signer 1 email").fill("bailey.back@example.com");
-  await page.getByRole("button", { name: "Next →" }).click();
-  await expect(page).toHaveURL(/\/prepare$/);
+    /\/envelopes\/([^/]+)\/prepare$/.exec(page.url())?.[1] ?? "";
   await expect(
     page.getByRole("img", { name: "Rendered PDF page 1" }),
   ).toBeVisible();
 
-  const back = page.getByRole("link", { exact: true, name: "Back" });
+  const back = page.getByRole("link", { exact: true, name: "Save & close" });
   const backBox = await back.boundingBox();
 
   await page.getByRole("button", { exact: true, name: "Signature" }).click();
@@ -49,17 +43,17 @@ test("Back from Place fields keeps a field placed just before it", async ({
     position: { x: box!.width * 0.3, y: box!.height * 0.6 },
   });
   await expect(
-    page.getByRole("button", { name: "Bailey Back · Sign" }),
+    page.getByRole("button", { name: "Signer 1 · Sign" }),
   ).toBeVisible();
   await page.mouse.click(
     backBox!.x + backBox!.width / 2,
     backBox!.y + backBox!.height / 2,
   );
   await page.clock.resume();
-  await expect(page).toHaveURL(new RegExp(`/envelopes/${envelopeId}/signers$`));
+  await expect(page).toHaveURL(new RegExp(`/envelopes/${envelopeId}$`));
 
   await page.goto(`/envelopes/${envelopeId}/prepare`);
   await expect(
-    page.getByRole("button", { name: "Bailey Back · Sign" }),
+    page.getByRole("button", { name: "Signer 1 · Sign" }),
   ).toBeVisible();
 });
