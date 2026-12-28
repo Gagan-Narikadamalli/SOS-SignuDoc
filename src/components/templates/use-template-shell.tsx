@@ -46,6 +46,7 @@ export function UseTemplateShell({
   const [active, setActive] = useState(1);
   const [selected, setSelected] = useState<string>();
   const [final, setFinal] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [valueHistory, setValueHistory] = useState(() => ({
     values: new Map<string, string>(),
     past: [] as Map<string, string>[],
@@ -290,7 +291,14 @@ export function UseTemplateShell({
           {submitError}
         </p>
       )}
-      <div className="grid min-w-0 gap-3 lg:h-[calc(100dvh-10.5rem)] lg:min-h-[480px] lg:grid-cols-[270px_minmax(0,1fr)_154px]">
+      <div
+        className={
+          "grid min-w-0 gap-3 lg:h-[calc(100dvh-10.5rem)] lg:min-h-[480px] " +
+          (assistantOpen
+            ? "lg:grid-cols-[270px_minmax(0,1fr)_350px]"
+            : "lg:grid-cols-[270px_minmax(0,1fr)_154px]")
+        }
+      >
         <div
           ref={formLeft}
           className="panel min-h-0 min-w-0 space-y-4 overflow-auto p-4"
@@ -551,36 +559,46 @@ export function UseTemplateShell({
             </div>
           </div>
         </section>
-        <aside className="panel flex min-h-0 min-w-0 flex-col p-3">
-          <PageRail
-            pdf={pdf}
-            pages={papers}
-            active={active}
+        <aside className="panel flex min-h-0 min-w-0 flex-col gap-3 p-3">
+          <DocumentAssistant
+            open={assistantOpen}
+            onOpenChange={setAssistantOpen}
             fields={fields}
-            go={go}
+            scope={{ kind: "template", id: template.id }}
+            revision={template.revision}
+            disabled={isSubmitting}
+            onApply={(changes) => {
+              commitValues((previous) => {
+                const updated = new Map(previous);
+                for (const change of changes)
+                  updated.set(change.key, change.value);
+                return updated;
+              });
+              setFinal(false);
+              const first = fields.find(
+                (field) =>
+                  field.prefillKey &&
+                  senderVariableKey(field.prefillKey) === changes[0]?.key,
+              );
+              if (first) jump(first);
+            }}
           />
+          <div
+            className={
+              "flex min-h-0 flex-1 flex-col" +
+              (assistantOpen ? " lg:hidden" : "")
+            }
+          >
+            <PageRail
+              pdf={pdf}
+              pages={papers}
+              active={active}
+              fields={fields}
+              go={go}
+            />
+          </div>
         </aside>
       </div>
-      <DocumentAssistant
-        fields={fields}
-        scope={{ kind: "template", id: template.id }}
-        revision={template.revision}
-        disabled={isSubmitting}
-        onApply={(changes) => {
-          commitValues((previous) => {
-            const updated = new Map(previous);
-            for (const change of changes) updated.set(change.key, change.value);
-            return updated;
-          });
-          setFinal(false);
-          const first = fields.find(
-            (field) =>
-              field.prefillKey &&
-              senderVariableKey(field.prefillKey) === changes[0]?.key,
-          );
-          if (first) jump(first);
-        }}
-      />
     </form>
   );
 }

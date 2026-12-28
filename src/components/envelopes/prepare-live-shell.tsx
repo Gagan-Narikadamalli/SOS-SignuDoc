@@ -722,6 +722,7 @@ function PrepareLiveShellContent({
 }) {
   const isTemplate = Boolean(template);
   const [preview, setPreview] = useState(Boolean(template?.preview));
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [samples, setSamples] = useState<Map<string, string>>(() => new Map());
   const [showGuides, setShowGuides] = useState(true);
   const [recipientRoles, setRecipientRoles] = useState(record.signers);
@@ -1613,7 +1614,10 @@ function PrepareLiveShellContent({
         className={
           preview
             ? "mx-auto max-w-[1050px]"
-            : "grid min-h-[calc(100vh-73px)] lg:grid-cols-[248px_minmax(0,1fr)_260px]"
+            : "grid min-h-[calc(100vh-73px)] " +
+              (assistantOpen && !isTemplate && record.status === "draft"
+                ? "lg:grid-cols-[248px_minmax(0,1fr)_360px]"
+                : "lg:grid-cols-[248px_minmax(0,1fr)_260px]")
         }
       >
         {!preview && (
@@ -2434,72 +2438,96 @@ function PrepareLiveShellContent({
           )}
         </section>
 
-        {!preview && (
-          <aside className="hidden lg:block">
-            <div className="sticky top-[4.5rem] flex h-[calc(100dvh-4.5rem)] min-h-0 flex-col gap-3 py-3 pr-3">
-              {selectedField && (
-                <div className="panel flex gap-1 rounded-xl p-1 text-sm font-bold">
-                  {["Settings", "Pages"].map((label, i) => (
-                    <button
-                      key={label}
-                      type="button"
-                      className={
-                        "flex-1 cursor-pointer rounded-lg py-2 " +
-                        (showPages === !!i
-                          ? "bg-(--accent-softer) text-(--accent-ink)"
-                          : "text-(--secondary)")
-                      }
-                      aria-pressed={showPages === !!i}
-                      onClick={() => setShowPages(!!i)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+        {(!preview || (!isTemplate && record.status === "draft")) && (
+          <aside className="min-w-0">
+            <div
+              className={
+                preview
+                  ? ""
+                  : "lg:sticky lg:top-[4.5rem] lg:flex lg:h-[calc(100dvh-4.5rem)] lg:min-h-0 lg:flex-col lg:gap-3 lg:py-3 lg:pr-3"
+              }
+            >
+              {!isTemplate && record.status === "draft" && (
+                <DocumentAssistant
+                  open={assistantOpen}
+                  onOpenChange={setAssistantOpen}
+                  docked={!preview}
+                  fields={fields}
+                  scope={{ kind: "draft", id: envelopeId }}
+                  disabled={isContinuing || saveState !== "saved"}
+                  onApply={(changes) => {
+                    setFields((current) =>
+                      changes.reduce(
+                        (next, change) =>
+                          setSenderVariableValue(
+                            next,
+                            change.key,
+                            change.value,
+                          ),
+                        current,
+                      ),
+                    );
+                    setPreview(false);
+                    const first = fields.find(
+                      (field) =>
+                        field.prefillKey &&
+                        senderVariableKey(field.prefillKey) === changes[0]?.key,
+                    );
+                    if (first) jumpToField(first);
+                  }}
+                />
               )}
-              {selectedField && fieldEditorActions && !showPages ? (
-                <section
-                  className="panel min-h-0 overflow-y-auto rounded-2xl p-3"
-                  key={selectedField.id}
+              {!preview && (
+                <div
+                  className={
+                    "hidden min-h-0 flex-1 flex-col gap-3 " +
+                    (assistantOpen && !isTemplate && record.status === "draft"
+                      ? ""
+                      : "lg:flex")
+                  }
                 >
-                  <FieldEditor
-                    {...fieldEditorActions}
-                    field={selectedField}
-                    groupSize={selectedGroupSize}
-                    signers={signers}
-                  />
-                </section>
-              ) : (
-                rail
+                  {selectedField && (
+                    <div className="panel flex gap-1 rounded-xl p-1 text-sm font-bold">
+                      {["Settings", "Pages"].map((label, i) => (
+                        <button
+                          key={label}
+                          type="button"
+                          className={
+                            "flex-1 cursor-pointer rounded-lg py-2 " +
+                            (showPages === !!i
+                              ? "bg-(--accent-softer) text-(--accent-ink)"
+                              : "text-(--secondary)")
+                          }
+                          aria-pressed={showPages === !!i}
+                          onClick={() => setShowPages(!!i)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {selectedField && fieldEditorActions && !showPages ? (
+                    <section
+                      className="panel min-h-0 overflow-y-auto rounded-2xl p-3"
+                      key={selectedField.id}
+                    >
+                      <FieldEditor
+                        {...fieldEditorActions}
+                        field={selectedField}
+                        groupSize={selectedGroupSize}
+                        signers={signers}
+                      />
+                    </section>
+                  ) : (
+                    rail
+                  )}
+                </div>
               )}
             </div>
           </aside>
         )}
       </div>
 
-      {!isTemplate && record.status === "draft" && (
-        <DocumentAssistant
-          fields={fields}
-          scope={{ kind: "draft", id: envelopeId }}
-          disabled={isContinuing || saveState !== "saved"}
-          onApply={(changes) => {
-            setFields((current) =>
-              changes.reduce(
-                (next, change) =>
-                  setSenderVariableValue(next, change.key, change.value),
-                current,
-              ),
-            );
-            setPreview(false);
-            const first = fields.find(
-              (field) =>
-                field.prefillKey &&
-                senderVariableKey(field.prefillKey) === changes[0]?.key,
-            );
-            if (first) jumpToField(first);
-          }}
-        />
-      )}
       {isMobileToolsOpen ? (
         <MobileFieldToolsSheet
           armedTool={armedTool}

@@ -81,15 +81,20 @@ export function DocumentAssistant({
   revision,
   disabled,
   onApply,
+  open,
+  onOpenChange: setOpen,
+  docked = true,
 }: {
   fields: readonly SenderVariableField[];
   scope: { kind: "template" | "draft"; id: string };
   revision?: number;
   disabled?: boolean;
   onApply: (changes: readonly AssistantChange[]) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  docked?: boolean;
 }) {
   const variables = automationVariables(fields);
-  const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"fields" | "chat">("fields");
   const [entries, setEntries] = useState<Map<string, string>>(() => new Map());
   const [message, setMessage] = useState("");
@@ -261,20 +266,42 @@ export function DocumentAssistant({
   }
 
   return (
-    <div className="fixed right-3 bottom-4 z-40 sm:right-6 sm:bottom-6">
+    <div
+      className={
+        "fixed right-3 bottom-4 z-40 sm:right-6 sm:bottom-6" +
+        (docked
+          ? " lg:static lg:z-auto lg:min-w-0 lg:w-full" +
+            (open ? " lg:flex lg:min-h-0 lg:flex-1" : " lg:shrink-0")
+          : "")
+      }
+    >
       {!open ? (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-(--accent) px-5 py-3 text-sm font-bold text-white shadow-lg transition hover:brightness-110"
+          className={
+            "flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-(--accent) px-5 py-3 text-sm font-bold text-white shadow-lg transition hover:brightness-110" +
+            (docked
+              ? " lg:w-full lg:rounded-lg lg:px-2 lg:py-2 lg:text-xs lg:shadow-none"
+              : "")
+          }
           aria-label="Open document assistant"
         >
-          <Bot className="size-5" /> Document assistant
+          <Bot className="size-5 shrink-0" />
+          <span className={docked ? "lg:hidden" : undefined}>
+            Document assistant
+          </span>
+          {docked && <span className="hidden lg:inline">Assistant</span>}
         </button>
       ) : (
         <section
           aria-label="Document assistant"
-          className="flex max-h-[min(76dvh,680px)] w-[min(390px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-(--border-strong) bg-white text-(--fg) shadow-lg"
+          className={
+            "flex max-h-[min(76dvh,680px)] w-[min(390px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-(--border-strong) bg-white text-(--fg) shadow-lg" +
+            (docked
+              ? " lg:min-h-0 lg:h-full lg:max-h-full lg:w-full lg:shadow-none"
+              : "")
+          }
         >
           <header className="flex items-center gap-3 border-b border-(--border-strong) bg-white px-3 py-2.5">
             <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-(--accent-softer) text-(--accent-ink)">
