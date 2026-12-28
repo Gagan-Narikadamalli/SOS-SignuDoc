@@ -10,6 +10,19 @@ import type { ResolvedSettings } from "./settings.ts";
 // pages. An install's own logo and color are not used there.
 
 export const SIGNUDOC_NAME = "SignuDoc";
+export const SOS_PRODUCT_NAME = "SOS-SignNow";
+export const SOS_ORGANIZATION_NAME = "Success On The Spectrum";
+export const SOS_LOGO_PATH = "/brand/sos-logo.png";
+
+/** Recognize the existing SOS installation without changing custom branding for unrelated installs. */
+export function isSosOrganization(name: string | null | undefined): boolean {
+  const normalized = name?.toLowerCase().replace(/[^a-z0-9]/g, "") ?? "";
+  return (
+    normalized.startsWith("successonthespectrum") ||
+    normalized === "sos" ||
+    normalized.startsWith("sossignnow")
+  );
+}
 // The project's home is its repository. There is no SignuDoc-run site that
 // an install should send its visitors to, and no address there to write to.
 export const SIGNUDOC_URL = "https://github.com/NYLLON-SOFTWARE/SignuDoc";
@@ -83,6 +96,7 @@ export function buildBranding(settings: ResolvedSettings): Branding {
   }
 
   const organizationName = settings.organizationName?.trim() || null;
+  const sos = isSosOrganization(organizationName);
 
   return {
     brandColor: normalizeBrandColor(settings.brandColor),
@@ -90,11 +104,13 @@ export function buildBranding(settings: ResolvedSettings): Branding {
     hosted: false,
     logoUrl:
       settings.logoVersion === null
-        ? null
+        ? sos
+          ? SOS_LOGO_PATH
+          : null
         : buildBrandLogoPath(settings.logoVersion),
     organizationName,
     privacyUrl: settings.privacyUrl,
-    productName: organizationName ?? SIGNUDOC_NAME,
+    productName: sos ? SOS_PRODUCT_NAME : (organizationName ?? SIGNUDOC_NAME),
     signupAvailable,
     supportAddress: settings.supportAddress,
     termsUrl: settings.termsUrl,

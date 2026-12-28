@@ -75,7 +75,7 @@ export function AppShell({ children, user }: AppShellProps) {
     <div
       className={cn(
         "min-h-screen",
-        !wide && "lg:grid lg:grid-cols-[216px_minmax(0,1fr)]",
+        !wide && "lg:grid lg:grid-cols-[244px_minmax(0,1fr)]",
       )}
     >
       {!wide && (
@@ -83,6 +83,7 @@ export function AppShell({ children, user }: AppShellProps) {
           <div className="rounded-lg bg-white px-3 py-3">
             <Brand
               href="/dashboard"
+              showOrganization
               className="w-full"
               labelClassName="min-w-0 !max-w-full !text-[0.95rem] !leading-tight"
             />

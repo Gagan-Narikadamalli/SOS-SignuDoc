@@ -47,8 +47,8 @@
  * SOS workspace. Navy structure, slate surfaces, blue actions and clear status colors. Document pages retain their original appearance.
  */
 :root {
-  --page: #f4f7fa;
-  --bg: #f4f7fa;
+  --page: #f5f9ff;
+  --bg: #f5f9ff;
   --paper: #ffffff;
   --paper-raised: #ffffff;
   --fg: #172b42;
@@ -59,13 +59,13 @@
    * The accent and its shades. An install with its own color replaces all
    * of these together, from a rule the layout adds (see brand-color.ts).
    */
-  --accent: #185a86;
-  --accent-rgb: 24 90 134;
-  --accent-hover: #104568;
-  --accent-soft: #e5eff7;
-  --accent-soft-hover: #d6e8f4;
-  --accent-softer: #eff6fb;
-  --accent-ink: #104568;
+  --accent: #3a6ea5;
+  --accent-rgb: 58 110 165;
+  --accent-hover: #315c8b;
+  --accent-soft: #e9eff5;
+  --accent-soft-hover: #dce5ef;
+  --accent-softer: #f2f6f9;
+  --accent-ink: #315c8b;
   --danger: #b42318;
   --danger-hover: #912018;
   --danger-soft: #fdebea;
@@ -94,8 +94,10 @@
   --signer-4: #047857;
   --signer-4-tint: rgba(5, 150, 105, 0.12);
   --radius: 0.625rem;
-  --navy: #112d47;
-  --navy-hover: #204560;
+  --navy: #0f294c;
+  --navy-hover: #23496f;
+  --sos-gold: #d4af37;
+  --sos-sky: #3facd4;
 }
 
 /*

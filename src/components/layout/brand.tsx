@@ -4,12 +4,14 @@ import Link from "next/link";
 
 import { useBranding } from "@/components/layout/branding-provider";
 import { cn } from "@/lib/cn";
+import { SOS_ORGANIZATION_NAME, SOS_PRODUCT_NAME } from "@/lib/branding";
 
 type BrandProps = {
   className?: string;
   compact?: boolean;
   href?: string;
   labelClassName?: string;
+  showOrganization?: boolean;
 };
 
 export function Brand({
@@ -17,8 +19,48 @@ export function Brand({
   compact = false,
   href = "/",
   labelClassName = "",
+  showOrganization = false,
 }: BrandProps) {
   const { logoUrl, productName } = useBranding();
+
+  if (productName === SOS_PRODUCT_NAME && logoUrl) {
+    return (
+      <Link
+        aria-label={productName}
+        title={SOS_ORGANIZATION_NAME}
+        className={cn(
+          "inline-flex min-w-0 items-center gap-2.5 text-(--fg)",
+          className,
+        )}
+        href={href}
+      >
+        <BrandLogo
+          src={logoUrl}
+          compact={compact}
+          className={
+            compact ? "!h-9 !max-w-[48px]" : "!h-10 !max-w-[72px] shrink-0"
+          }
+        />
+        {!compact && (
+          <span className="min-w-0">
+            <span
+              className={cn(
+                "block whitespace-nowrap text-[0.9375rem] font-extrabold leading-tight tracking-[-0.025em]",
+                labelClassName,
+              )}
+            >
+              {SOS_PRODUCT_NAME}
+            </span>
+            {showOrganization && (
+              <span className="mt-1 block text-[10px] font-medium leading-tight text-(--secondary)">
+                {SOS_ORGANIZATION_NAME}
+              </span>
+            )}
+          </span>
+        )}
+      </Link>
+    );
+  }
 
   // An install's own logo stands in for the mark and the name. The link
   // still carries the name, for people who cannot see the picture.
@@ -109,4 +151,12 @@ export function BrandMark({ className = "" }: { className?: string }) {
       </svg>
     </span>
   );
+}
+
+/** Brand artwork in an editing toolbar; navigation remains governed by the editor's save flow. */
+export function EditorBrandMark() {
+  const { logoUrl } = useBranding();
+  return logoUrl ? (
+    <BrandLogo src={logoUrl} compact className="!h-9 !max-w-[56px]" />
+  ) : null;
 }

@@ -166,3 +166,27 @@ test("a stored color that is not one is ignored rather than put on a page", () =
 
   assert.equal(branding.brandColor, null);
 });
+
+test("SOS installs use the local official logo and a readable product name", () => {
+  const sos = buildBranding(
+    resolveSettings(
+      { ...stored, organizationName: "SuccessOnTheSpectrum" },
+      {},
+    ),
+  );
+  assert.equal(sos.productName, "SOS-SignNow");
+  assert.equal(sos.logoUrl, "/brand/sos-logo.png");
+  const custom = buildBranding(
+    resolveSettings(
+      {
+        ...stored,
+        organizationName: "Success On The Spectrum",
+        logoVersion: "0123456789abcdef",
+        brandColor: "#2f6090",
+      },
+      {},
+    ),
+  );
+  assert.equal(custom.logoUrl, "/api/brand/logo?v=0123456789abcdef");
+  assert.equal(custom.brandColor, "#2f6090");
+});

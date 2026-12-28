@@ -11,7 +11,13 @@ import {
   buildBrandPalette,
   normalizeBrandColor,
 } from "@/lib/brand-color";
-import { LOGO_CONTENT_TYPES, MAX_LOGO_BYTES } from "@/lib/branding";
+import {
+  LOGO_CONTENT_TYPES,
+  MAX_LOGO_BYTES,
+  SOS_LOGO_PATH,
+  SOS_PRODUCT_NAME,
+} from "@/lib/branding";
+import { useBranding } from "@/components/layout/branding-provider";
 
 // The install's own logo and color, on the Organization tab in Settings.
 //
@@ -40,6 +46,9 @@ export function BrandingPanel({
   onLogoChange,
 }: BrandingPanelProps) {
   const router = useRouter();
+  const { productName } = useBranding();
+  const defaultLogo = productName === SOS_PRODUCT_NAME ? SOS_LOGO_PATH : null;
+  const previewLogo = logoUrl ?? defaultLogo;
   const fileInput = useRef<HTMLInputElement>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState<"removing" | "uploading" | null>(
@@ -123,8 +132,8 @@ export function BrandingPanel({
             Logo
           </p>
           <div className="flex min-h-16 items-center rounded-xl bg-(--paper) px-4 py-3">
-            {logoUrl ? (
-              <BrandLogo src={logoUrl} />
+            {previewLogo ? (
+              <BrandLogo src={previewLogo} />
             ) : (
               <span className="text-sm leading-6 text-(--tertiary)">
                 No logo yet. The header shows your organization&rsquo;s name.
@@ -152,7 +161,9 @@ export function BrandingPanel({
                 ? "Uploading..."
                 : logoUrl
                   ? "Replace logo"
-                  : "Upload a logo"}
+                  : defaultLogo
+                    ? "Upload custom logo"
+                    : "Upload a logo"}
             </button>
             {logoUrl ? (
               <button
@@ -161,7 +172,11 @@ export function BrandingPanel({
                 onClick={() => void sendLogo(null)}
                 type="button"
               >
-                {logoBusy === "removing" ? "Removing..." : "Remove logo"}
+                {logoBusy === "removing"
+                  ? "Removing..."
+                  : defaultLogo
+                    ? "Restore SOS logo"
+                    : "Remove logo"}
               </button>
             ) : null}
           </div>

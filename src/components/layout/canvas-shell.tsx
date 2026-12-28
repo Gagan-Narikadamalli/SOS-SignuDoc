@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { ChevronLeftIcon } from "@/components/layout/nav-items";
 import { Button } from "@/components/ui/button";
+import { EditorBrandMark } from "@/components/layout/brand";
 
 type CanvasShellProps = {
   backHref: string;
@@ -46,11 +47,16 @@ export function CanvasShell({
             <ChevronLeftIcon aria-hidden="true" className="-ml-1 size-4" />
             {backLabel}
           </Link>
-          <div className="min-w-0 flex-1 text-center">
-            <p className="truncate text-base font-extrabold tracking-[-0.02em] text-(--fg) sm:text-lg">
-              {title}
-            </p>
-            <p className="section-eyebrow mt-0.5">{stepLabel}</p>
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-3 text-center">
+            <span className="hidden shrink-0 sm:block">
+              <EditorBrandMark />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-base font-extrabold tracking-[-0.02em] text-(--fg) sm:text-lg">
+                {title}
+              </p>
+              <p className="section-eyebrow mt-0.5">{stepLabel}</p>
+            </div>
           </div>
           {nextHref && !nextDisabled && !nextLoading ? (
             <Button asChild>

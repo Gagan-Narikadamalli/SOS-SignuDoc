@@ -12,7 +12,7 @@ export type BrandPalette = {
   accentHover: string;
   /** Text in the brand color, readable on white and on the pale tints. */
   accentInk: string;
-  /** "24 90 134", for shades with transparency. */
+  /** "58 110 165", for shades with transparency. */
   accentRgb: string;
   accentSoft: string;
   accentSoftHover: string;
@@ -20,16 +20,16 @@ export type BrandPalette = {
 };
 
 /** The accent the design ships with. Keep in step with globals.css. */
-export const DEFAULT_BRAND_COLOR = "#185a86";
+export const DEFAULT_BRAND_COLOR = "#3a6ea5";
 
 export const DEFAULT_BRAND_PALETTE: BrandPalette = {
   accent: DEFAULT_BRAND_COLOR,
-  accentHover: "#104568",
-  accentInk: "#104568",
-  accentRgb: "24 90 134",
-  accentSoft: "#e5eff7",
-  accentSoftHover: "#d6e8f4",
-  accentSofter: "#eff6fb",
+  accentHover: "#315c8b",
+  accentInk: "#315c8b",
+  accentRgb: "58 110 165",
+  accentSoft: "#e9eff5",
+  accentSoftHover: "#dce5ef",
+  accentSofter: "#f2f6f9",
 };
 
 type Rgb = [red: number, green: number, blue: number];

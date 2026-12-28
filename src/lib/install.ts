@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-import type { Branding } from "./branding.ts";
+import { SOS_PRODUCT_NAME, type Branding } from "./branding.ts";
 import { ServiceConfigurationError } from "./services/service-config.ts";
 import { getBranding, isFreshInstall } from "./settings.ts";
 
@@ -28,6 +28,9 @@ export async function getInstallMetadata(): Promise<Metadata> {
   return {
     description: `Send and sign documents with ${branding.productName}.`,
     title: branding.productName,
+    ...(branding.productName === SOS_PRODUCT_NAME
+      ? { icons: { icon: branding.logoUrl ?? "/icon.svg" } }
+      : {}),
   };
 }
 
