@@ -18,6 +18,7 @@ import {
 import {
   automationVariables,
   explicitFieldProposal,
+  fieldUpdateMessage,
   namedFieldProposal,
   proposalIsCurrent,
   type AssistantChange,
@@ -126,11 +127,7 @@ export function DocumentAssistant({
       { role: "user", content: prompt },
       {
         role: "assistant",
-        content: result.changes.length
-          ? "Updated " +
-            result.changes.map((change) => change.name).join(", ") +
-            ". Other fields are unchanged. You can undo this batch."
-          : "No changes needed. All entered values already match the document.",
+        content: fieldUpdateMessage(result.changes),
       },
     ]);
   }
@@ -147,13 +144,15 @@ export function DocumentAssistant({
           .join("\n"),
       );
     } catch {
-      setProblem(
-        "Check the entered field values. Each value must be 5,000 characters or fewer. No fields were changed.",
-      );
+      setProblem("Check the field values and try again.");
     }
   }
 
-  async function send(text: string, attachment = reference) {
+  async function send(
+    text: string,
+    attachment = reference,
+    displayText = text,
+  ) {
     const prompt = text.trim();
     if (!prompt || requestRef.current || disabled || !variables.length) return;
     // Exact assignments are handled in this editor, without an AI or network request.
@@ -174,7 +173,7 @@ export function DocumentAssistant({
       .filter((item) => item.content.length <= 8000);
     setHistory((previous) => [
       ...previous.slice(-19),
-      { role: "user", content: prompt },
+      { role: "user", content: displayText.trim() },
     ]);
     try {
       const response = await fetch("/api/document-assistant", {
@@ -209,7 +208,7 @@ export function DocumentAssistant({
             ? error.message
             : "Unable to reach the assistant.",
         );
-        setMessage(prompt);
+        setMessage(displayText === text ? prompt : "");
       }
     } finally {
       if (requestRef.current === controller) {
@@ -229,6 +228,7 @@ export function DocumentAssistant({
       await send(
         "Read this reference PDF and propose updates for the saved sender fields that are supported by the information. Ask about missing or ambiguous offer details.",
         next,
+        "Attached: " + next.name,
       );
     } catch (error) {
       setProblem(
@@ -244,9 +244,7 @@ export function DocumentAssistant({
       proposal?.changes.filter((change) => selected.has(change.key)) ?? [];
     if (!changes.length || disabled || busy) return;
     if (!proposalIsCurrent(changes, fields)) {
-      setProblem(
-        "Some fields were edited after this suggestion. Ask again to review the latest values.",
-      );
+      setProblem("Fields have changed. Request a new suggestion.");
       return;
     }
     onApply(changes);
@@ -254,11 +252,7 @@ export function DocumentAssistant({
       ...prior.slice(-19),
       {
         role: "assistant",
-        content:
-          "Applied " +
-          changes.length +
-          (changes.length === 1 ? " named field." : " named fields.") +
-          " Review the updated document. You can undo this batch.",
+        content: fieldUpdateMessage(changes),
       },
     ]);
     setProposal(null);
@@ -289,9 +283,8 @@ export function DocumentAssistant({
             <div className="min-w-0 flex-1">
               <h2 className="text-sm font-extrabold">Document assistant</h2>
               <p className="text-xs text-(--secondary)">
-                {variables.length} named sender{" "}
-                {variables.length === 1 ? "field" : "fields"} · this{" "}
-                {scope.kind === "template" ? "copy" : "draft"}
+                {variables.length} saved{" "}
+                {variables.length === 1 ? "field" : "fields"}
               </p>
             </div>
             <button
@@ -309,21 +302,25 @@ export function DocumentAssistant({
             className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
             aria-live="polite"
           >
-            <div className="rounded-xl bg-(--page) p-3 text-sm leading-5">
-              {variables.length
-                ? "Enter new values beside the saved field names and press Send. Only filled entries update; blank entries keep their current values. No AI key is needed."
-                : "No named sender fields yet. In the field editor, select a sender prefill, save a meaningful field name, and save the template or draft. Unnamed boxes and signer fields are not automated."}
-            </div>
+            {!variables.length ? (
+              <div className="rounded-xl bg-(--page) p-3 text-sm leading-5">
+                Add a sender prefill and save its field name to get started.
+              </div>
+            ) : !history.length ? (
+              <p className="text-sm text-(--secondary)">
+                What would you like to update?
+              </p>
+            ) : null}
             {!!variables.length && (
               <details
                 className="rounded-xl border border-(--border-strong) p-3"
                 open={history.length === 0 ? true : undefined}
               >
                 <summary className="cursor-pointer text-xs font-bold">
-                  Available fields and current values
+                  Current values
                 </summary>
-                <ol className="mt-2 max-h-52 divide-y divide-slate-100 overflow-y-auto">
-                  {variables.map((v, index) => (
+                <ul className="mt-2 max-h-52 divide-y divide-slate-100 overflow-y-auto">
+                  {variables.map((v) => (
                     <li key={v.key} className="py-2 text-xs">
                       <button
                         type="button"
@@ -337,7 +334,7 @@ export function DocumentAssistant({
                         disabled={busy || disabled}
                       >
                         <span className="font-bold text-(--accent-ink)">
-                          {index + 1}. {v.name}
+                          {v.name}
                         </span>
                         <span className="ml-1 text-(--secondary)">
                           {v.count > 1 ? "· " + v.count + " linked" : ""}
@@ -348,7 +345,7 @@ export function DocumentAssistant({
                       </button>
                     </li>
                   ))}
-                </ol>
+                </ul>
               </details>
             )}
             {history.map((item, index) => (
@@ -369,7 +366,7 @@ export function DocumentAssistant({
                 className="text-xs font-semibold text-(--secondary)"
                 role="status"
               >
-                Preparing suggestions…
+                Working…
               </p>
             )}
             {!!proposal?.changes.length && (
@@ -442,196 +439,190 @@ export function DocumentAssistant({
               </p>
             )}
           </div>
-          <footer className="shrink-0 space-y-2 border-t border-(--border-strong) p-3">
-            {disabled && (
-              <p className="text-xs text-(--secondary)">
-                Wait for the document to finish saving before using the
-                assistant.
-              </p>
-            )}
-            {reference && (
-              <div className="flex items-center gap-2 rounded-lg bg-(--page) p-2 text-xs">
-                <FileText className="size-4 shrink-0" />
-                <span
-                  className="min-w-0 flex-1 truncate"
-                  title={reference.name}
+          {!!variables.length && (
+            <footer className="shrink-0 space-y-2 border-t border-(--border-strong) p-3">
+              {disabled && (
+                <p className="text-xs text-(--secondary)">Saving document…</p>
+              )}
+              {reference && (
+                <div className="flex items-center gap-2 rounded-lg bg-(--page) p-2 text-xs">
+                  <FileText className="size-4 shrink-0" />
+                  <span
+                    className="min-w-0 flex-1 truncate"
+                    title={reference.name}
+                  >
+                    {reference.name}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Remove reference PDF"
+                    disabled={busy || reading}
+                    className="btn-quiet"
+                    onClick={() => setReference(null)}
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+              )}
+              {!!variables.length && (
+                <div
+                  className="flex items-center gap-1 rounded-lg bg-(--page) p-1"
+                  aria-label="Assistant input mode"
                 >
-                  {reference.name}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Remove reference PDF"
-                  disabled={busy || reading}
-                  className="btn-quiet"
-                  onClick={() => setReference(null)}
+                  <button
+                    type="button"
+                    aria-pressed={mode === "fields"}
+                    disabled={busy || reading}
+                    onClick={() => setMode("fields")}
+                    className={
+                      "flex-1 rounded-md px-2 py-1.5 text-xs font-semibold " +
+                      (mode === "fields"
+                        ? "bg-white text-(--accent-ink) shadow-sm"
+                        : "text-(--secondary)")
+                    }
+                  >
+                    Saved fields
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mode === "chat"}
+                    disabled={busy || reading}
+                    onClick={() => setMode("chat")}
+                    className={
+                      "flex-1 rounded-md px-2 py-1.5 text-xs font-semibold " +
+                      (mode === "chat"
+                        ? "bg-white text-(--accent-ink) shadow-sm"
+                        : "text-(--secondary)")
+                    }
+                  >
+                    Chat
+                  </button>
+                </div>
+              )}
+              {mode === "fields" ? (
+                <div
+                  className="max-h-[min(29dvh,224px)] space-y-1.5 overflow-y-auto rounded-xl border border-(--border-strong) p-2"
+                  aria-label="Saved field values"
                 >
-                  <X className="size-4" />
-                </button>
-              </div>
-            )}
-            {!!variables.length && (
-              <div
-                className="flex items-center gap-1 rounded-lg bg-(--page) p-1"
-                aria-label="Assistant input mode"
-              >
-                <button
-                  type="button"
-                  aria-pressed={mode === "fields"}
-                  disabled={busy || reading}
-                  onClick={() => setMode("fields")}
-                  className={
-                    "flex-1 rounded-md px-2 py-1.5 text-xs font-semibold " +
-                    (mode === "fields"
-                      ? "bg-white text-(--accent-ink) shadow-sm"
-                      : "text-(--secondary)")
-                  }
-                >
-                  Saved fields
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={mode === "chat"}
-                  disabled={busy || reading}
-                  onClick={() => setMode("chat")}
-                  className={
-                    "flex-1 rounded-md px-2 py-1.5 text-xs font-semibold " +
-                    (mode === "chat"
-                      ? "bg-white text-(--accent-ink) shadow-sm"
-                      : "text-(--secondary)")
-                  }
-                >
-                  Chat / PDF
-                </button>
-              </div>
-            )}
-            {mode === "fields" ? (
-              <div
-                className="max-h-[min(29dvh,224px)] space-y-1.5 overflow-y-auto rounded-xl border border-(--border-strong) p-2"
-                aria-label="Saved field values"
-              >
-                {variables.map((v) => (
-                  <label key={v.key} className="flex items-start gap-2">
-                    <span className="w-[38%] shrink-0 break-words pt-2 text-sm font-semibold text-(--fg)">
-                      {v.name}:
-                    </span>
-                    <textarea
-                      ref={(node) => {
-                        if (node) fieldInputs.current.set(v.key, node);
-                        else fieldInputs.current.delete(v.key);
-                      }}
-                      aria-label={v.name}
-                      rows={1}
-                      maxLength={5000}
-                      placeholder="Leave unchanged"
-                      className="field-input min-w-0 flex-1 resize-y text-sm"
-                      value={entries.get(v.key) ?? ""}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setEntries((previous) =>
-                          new Map(previous).set(v.key, value),
-                        );
-                      }}
-                      disabled={disabled || busy || reading}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === "Enter" &&
-                          !event.shiftKey &&
-                          !event.nativeEvent.isComposing
-                        ) {
-                          event.preventDefault();
-                          sendFields();
-                        }
-                      }}
-                    />
-                  </label>
-                ))}
-                {!variables.length && (
-                  <p className="text-xs text-(--secondary)">
-                    No saved field names.
-                  </p>
-                )}
-              </div>
-            ) : (
-              <textarea
-                rows={3}
-                maxLength={8000}
-                className="field-input w-full resize-none text-sm"
-                aria-label="Message document assistant"
-                placeholder={"Name: Student\nPay: $22/hour"}
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                disabled={!variables.length || disabled || busy || reading}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault();
-                    void send(message);
-                  }
-                }}
-              />
-            )}
-            <div className="flex items-center justify-between gap-2">
-              <input
-                type="file"
-                accept=".pdf,application/pdf"
-                className="sr-only"
-                ref={fileInput}
-                aria-label="Attach reference PDF"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file) void attach(file);
-                }}
-              />
-              <button
-                type="button"
-                className="btn-quiet flex items-center gap-1 text-xs"
-                disabled={!variables.length || busy || reading || disabled}
-                onClick={() => fileInput.current?.click()}
-              >
-                <Paperclip className="size-4" />
-                {reading ? "Reading PDF…" : "Attach PDF (optional AI)"}
-              </button>
-              {busy ? (
+                  {variables.map((v) => (
+                    <label key={v.key} className="flex items-start gap-2">
+                      <span className="w-[38%] shrink-0 break-words pt-2 text-sm font-semibold text-(--fg)">
+                        {v.name}:
+                      </span>
+                      <textarea
+                        ref={(node) => {
+                          if (node) fieldInputs.current.set(v.key, node);
+                          else fieldInputs.current.delete(v.key);
+                        }}
+                        aria-label={v.name}
+                        rows={1}
+                        maxLength={5000}
+                        placeholder="Leave unchanged"
+                        className="field-input min-w-0 flex-1 resize-y text-sm"
+                        value={entries.get(v.key) ?? ""}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setEntries((previous) =>
+                            new Map(previous).set(v.key, value),
+                          );
+                        }}
+                        disabled={disabled || busy || reading}
+                        onKeyDown={(event) => {
+                          if (
+                            event.key === "Enter" &&
+                            !event.shiftKey &&
+                            !event.nativeEvent.isComposing
+                          ) {
+                            event.preventDefault();
+                            sendFields();
+                          }
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <textarea
+                  rows={3}
+                  maxLength={8000}
+                  className="field-input w-full resize-none text-sm"
+                  aria-label="Message document assistant"
+                  placeholder="Enter a field name and value…"
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  disabled={!variables.length || disabled || busy || reading}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault();
+                      void send(message);
+                    }
+                  }}
+                />
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  className="sr-only"
+                  ref={fileInput}
+                  aria-label="Attach reference PDF"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void attach(file);
+                  }}
+                />
                 <button
                   type="button"
                   className="btn-quiet flex items-center gap-1 text-xs"
-                  onClick={() => {
-                    requestRef.current?.abort();
-                    setProblem("Stopped. No fields were changed.");
-                  }}
+                  disabled={!variables.length || busy || reading || disabled}
+                  onClick={() => fileInput.current?.click()}
                 >
-                  <Square className="size-3" /> Stop
+                  <Paperclip className="size-4" />
+                  {reading ? "Reading PDF…" : "Attach PDF"}
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  className="flex cursor-pointer items-center gap-1 rounded-lg bg-(--accent) px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
-                  disabled={
-                    (mode === "fields"
-                      ? !filledEntries.length
-                      : !message.trim()) ||
-                    !variables.length ||
-                    disabled ||
-                    reading
-                  }
-                  onClick={() =>
-                    mode === "fields" ? sendFields() : void send(message)
-                  }
-                >
-                  <Send className="size-4" /> Send
-                </button>
+                {busy ? (
+                  <button
+                    type="button"
+                    className="btn-quiet flex items-center gap-1 text-xs"
+                    onClick={() => {
+                      requestRef.current?.abort();
+                      setProblem("Stopped. No fields were changed.");
+                    }}
+                  >
+                    <Square className="size-3" /> Stop
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="flex cursor-pointer items-center gap-1 rounded-lg bg-(--accent) px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                    disabled={
+                      (mode === "fields"
+                        ? !filledEntries.length
+                        : !message.trim()) ||
+                      !variables.length ||
+                      disabled ||
+                      reading
+                    }
+                    onClick={() =>
+                      mode === "fields" ? sendFields() : void send(message)
+                    }
+                  >
+                    <Send className="size-4" /> Send
+                  </button>
+                )}
+              </div>
+              {mode === "fields" && (
+                <p className="text-[11px] leading-4 text-(--secondary)">
+                  Leave fields blank to keep their current values.
+                </p>
               )}
-            </div>
-            <p className="text-[11px] leading-4 text-(--secondary)">
-              {mode === "fields"
-                ? "Send updates the document directly. Blank fields stay unchanged. No AI API is used."
-                : "Exact named assignments update directly. Advanced requests and reference PDFs require optional OpenAI access and review before applying."}
-            </p>
-          </footer>
+            </footer>
+          )}
         </section>
       )}
     </div>

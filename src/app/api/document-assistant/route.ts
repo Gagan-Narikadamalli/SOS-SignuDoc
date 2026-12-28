@@ -40,15 +40,15 @@ export async function POST(request: Request) {
   // Require the app's authenticated session and keep reference text out of logs.
   const body = await request.text().catch(() => "");
   if (body.length > 350000)
-    return error("The reference or conversation is too long.", 413);
+    return error("Use a shorter message or reference file.", 413);
   let input: ReturnType<typeof assistantRequestSchema.safeParse>;
   try {
     input = assistantRequestSchema.safeParse(JSON.parse(body));
   } catch {
-    return error("Invalid assistant request.", 400);
+    return error("Please try again.", 400);
   }
   if (!input.success)
-    return error("Check the message and attachment length.", 400);
+    return error("Check the length of your message or attachment.", 400);
   const { scope, revision, values, history, prompt, referenceText } =
     input.data;
 
@@ -83,10 +83,7 @@ export async function POST(request: Request) {
   }
 
   if (!variables.length)
-    return error(
-      "Name and save at least one sender field in the template or draft first.",
-      400,
-    );
+    return error("Add and save a sender field first.", 400);
   // Direct named-field assignments never need an AI provider, even when
   // the installation has a configured key.
   const direct = !referenceText && explicitFieldProposal(prompt, variables);
@@ -97,7 +94,9 @@ export async function POST(request: Request) {
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) {
     return error(
-      "Built-in matching works without an API key. Use exact saved field names, one per line, such as Name: Student or Pay: $25/hour. Advanced AI or PDF extraction is not configured.",
+      referenceText
+        ? "PDF autofill is unavailable. Enter the values in Saved fields."
+        : "Enter a saved field name and value, or use Saved fields.",
       503,
     );
   }
@@ -144,18 +143,15 @@ export async function POST(request: Request) {
     if (!response.ok) {
       if (response.status === 401 || response.status === 403)
         return error(
-          "OpenAI could not authenticate. Check the project's API key.",
+          "Document suggestions are unavailable. Contact your administrator.",
           502,
         );
       if (response.status === 429)
         return error(
-          "OpenAI is rate-limited or has insufficient credits. Try again later.",
+          "Suggestions are temporarily unavailable. Try again later.",
           429,
         );
-      return error(
-        "OpenAI could not prepare the changes. Check the configured model or retry.",
-        502,
-      );
+      return error("Could not prepare suggestions. Please try again.", 502);
     }
     const result = await response.json();
     const choice = result.choices?.[0];
@@ -164,10 +160,7 @@ export async function POST(request: Request) {
       !choice.message?.content ||
       choice.message.refusal
     )
-      return error(
-        "The assistant did not return a complete proposal. Try a smaller request.",
-        502,
-      );
+      return error("Try a shorter request.", 502);
     const proposal = validateAssistantProposal(
       JSON.parse(choice.message.content),
       variables,
@@ -176,9 +169,6 @@ export async function POST(request: Request) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
-    return error(
-      "The assistant could not finish. No fields were changed. Please try again.",
-      502,
-    );
+    return error("Could not prepare suggestions. No fields were changed.", 502);
   }
 }

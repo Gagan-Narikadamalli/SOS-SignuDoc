@@ -4,10 +4,8 @@ import { redirect } from "next/navigation";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { BrandingProvider } from "@/components/layout/branding-provider";
-import { isAdminUser } from "@/lib/auth/admin";
 import { getAuthSession } from "@/lib/auth/server";
 import { buildBranding } from "@/lib/branding";
-import { emailNeedsAttention } from "@/lib/email-status";
 import { getInstallMetadata } from "@/lib/install";
 import { getSettings } from "@/lib/settings";
 import { needsTwoFactorSetup } from "@/lib/sign-in-security";
@@ -27,10 +25,7 @@ export default async function AuthenticatedAppLayout({
     redirect("/login");
   }
 
-  const [settings, isAdmin] = await Promise.all([
-    getSettings(),
-    isAdminUser(session.user.id),
-  ]);
+  const settings = await getSettings();
 
   // The install requires two-step sign-in and this person has not set it
   // up: nothing else until they have.
@@ -41,9 +36,6 @@ export default async function AuthenticatedAppLayout({
   return (
     <BrandingProvider branding={buildBranding(settings)}>
       <AppShell
-        // Only the administrator can do anything about email, so only the
-        // administrator is told when it still needs setting up.
-        showEmailSetupNotice={isAdmin && emailNeedsAttention(settings)}
         user={{
           email: session.user.email,
           name: session.user.name,

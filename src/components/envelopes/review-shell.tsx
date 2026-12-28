@@ -445,8 +445,8 @@ export function ReviewShell({
 
             <p className="notice notice-accent mt-4 font-medium">
               {manualEmail
-                ? "Gmail draft mode: prepare secure signing links and send each message yourself. Automatic sending requires Gmail SMTP setup."
-                : "Automatic Gmail delivery: invitations are sent when you confirm. Later signers are invited in order, and completed documents are emailed automatically."}
+                ? "Open the prepared Gmail drafts to send signing invitations."
+                : "Signing invitations are sent in order. Completed documents are emailed automatically."}
             </p>
 
             {automaticEmail ? (
@@ -807,7 +807,7 @@ function SendConfirmationDialog({
                     : `The first ${firstLabel} (${firstSignerName})`}{" "}
                   {manualEmail
                     ? "will have a Gmail draft ready to send manually."
-                    : "will receive an automatic signing invitation from the configured Gmail account."}{" "}
+                    : "will receive a signing invitation by email."}{" "}
                   The request expires in {deadlineDays} days.
                 </p>
                 {signatureType ? (

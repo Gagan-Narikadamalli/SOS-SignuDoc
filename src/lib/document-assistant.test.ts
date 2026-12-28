@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   automationVariables,
   explicitFieldProposal,
+  fieldUpdateMessage,
   namedFieldProposal,
   currentAutomationVariables,
   validateAssistantProposal,
@@ -168,4 +169,20 @@ test("fixed-label entry supports long and multiline values and ignores empty inp
   assert.throws(() =>
     namedFieldProposal([["Pay", "x".repeat(5001)]], variables),
   );
+});
+
+test("field update confirmations are short and user-focused", () => {
+  const variables = automationVariables(fields);
+  assert.equal(fieldUpdateMessage([]), "No changes needed.");
+  const one = namedFieldProposal([["Pay", "10$"]], variables);
+  assert.equal(fieldUpdateMessage(one.changes), "Updated Pay.");
+  const both = namedFieldProposal(
+    [
+      ["Employee name", "Student"],
+      ["Pay", "10$"],
+    ],
+    variables,
+  );
+  assert.equal(fieldUpdateMessage(both.changes), "Updated 2 fields.");
+  assert.equal(one.message, "Fields matched.");
 });

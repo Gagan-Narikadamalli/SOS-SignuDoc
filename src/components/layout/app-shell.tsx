@@ -23,8 +23,6 @@ import { getInitials } from "@/lib/initials";
 
 type AppShellProps = {
   children: ReactNode;
-  /** Shown to the administrator until email can reach signers. */
-  showEmailSetupNotice?: boolean;
   user: {
     email: string;
     name: string;
@@ -34,11 +32,7 @@ type AppShellProps = {
 type ShellSection =
   "documents" | "new-envelope" | "settings" | "templates" | "workspace";
 
-export function AppShell({
-  children,
-  showEmailSetupNotice = false,
-  user,
-}: AppShellProps) {
+export function AppShell({ children, user }: AppShellProps) {
   const pathname = usePathname() ?? "/dashboard";
   const router = useRouter();
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -143,26 +137,7 @@ export function AppShell({
       </header>
 
       <main className="flex-1 pb-14 pt-2 sm:pt-4">
-        <div className="page-width">
-          {showEmailSetupNotice && currentSection !== "settings" ? (
-            <div
-              className="mb-5 flex flex-col gap-3 rounded-2xl bg-(--warning-soft) px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-              role="status"
-            >
-              <p className="text-sm leading-6 text-(--fg)">
-                <span className="font-bold">Email setup or test needed.</span>{" "}
-                Automatic Gmail delivery requires the SMTP settings and a successful test email. Manual invitations remain available until setup is complete.
-              </p>
-              <Link
-                className="shrink-0 text-sm font-bold text-(--warning) underline underline-offset-4"
-                href="/settings#organization"
-              >
-                Finish email setup
-              </Link>
-            </div>
-          ) : null}
-          {children}
-        </div>
+        <div className="page-width">{children}</div>
       </main>
     </div>
   );

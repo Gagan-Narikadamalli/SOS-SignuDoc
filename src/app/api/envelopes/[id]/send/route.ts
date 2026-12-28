@@ -89,7 +89,7 @@ export async function POST(
 
   const automaticEmail = automaticGmailConfigured();
   if (body.deliveryMode === "automatic" && !automaticEmail) {
-    return NextResponse.json({ error: "Automatic Gmail sending is not configured. Ask the administrator to complete the Gmail SMTP setup, then reload this page." }, { status: 503 });
+    return NextResponse.json({ error: "Automatic email is unavailable. Reload the page to use Gmail drafts, or contact your administrator." }, { status: 503 });
   }
   const manualDelivery = body.deliveryMode === "manual" || !automaticEmail;
 
