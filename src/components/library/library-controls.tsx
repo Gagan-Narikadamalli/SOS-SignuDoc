@@ -34,6 +34,12 @@ export type LibraryItem = LibraryMeta & {
   id: string;
   name: string;
   status?: string;
+  createdAtLabel?: string;
+  pageCount?: number;
+  signerCount?: number;
+  fieldCount?: number;
+  sourceFilename?: string;
+  senderLabel?: string;
 };
 type Kind = "document" | "template";
 type DialogMode =
@@ -113,7 +119,14 @@ export function useLibraryManager(
             ? "Restored."
             : "Changes saved.",
       );
-      router.refresh();
+      if (action.action === "deleteFolder") {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("folder") === action.folderId) {
+          url.searchParams.delete("folder");
+          url.searchParams.delete("page");
+          router.replace(url.pathname + url.search);
+        } else router.refresh();
+      } else router.refresh();
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Unable to update the library.",
@@ -499,9 +512,32 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
                   onChange={(e) => m.setLocation(e.target.value)}
                 />
               </label>
-              <p className="text-xs text-(--secondary)">
-                Last modified: {pending.items[0]?.updatedAtLabel}
-              </p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-(--page) p-3 text-xs">
+                {[
+                  ["Document", pending.items[0]?.name],
+                  ["Owner", pending.items[0]?.senderLabel ?? "You"],
+                  [
+                    "Folder",
+                    m.folders.find((f) => f.id === pending.items[0]?.folderId)
+                      ?.name ?? "Unfiled",
+                  ],
+                  ["Source", pending.items[0]?.sourceFilename],
+                  ["Pages", pending.items[0]?.pageCount],
+                  ["Recipients", pending.items[0]?.signerCount],
+                  ["Fields", pending.items[0]?.fieldCount],
+                  ["Created", pending.items[0]?.createdAtLabel],
+                  ["Last modified", pending.items[0]?.updatedAtLabel],
+                ]
+                  .filter(([, v]) => v !== undefined)
+                  .map(([label, value]) => (
+                    <div key={label} className="contents">
+                      <dt className="font-semibold text-(--secondary)">
+                        {label}
+                      </dt>
+                      <dd className="min-w-0 break-words">{value}</dd>
+                    </div>
+                  ))}
+              </dl>
             </>
           )}
           {pending.mode === "move" && (

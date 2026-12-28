@@ -24,6 +24,7 @@ import {
   type AssistantChange,
   type AssistantProposal,
 } from "@/lib/document-assistant";
+import { resumeFieldProposal } from "@/lib/resume-extraction";
 import type { SenderVariableField } from "@/lib/sender-variables";
 
 type Message = { role: "user" | "assistant"; content: string };
@@ -75,6 +76,68 @@ async function readReferencePdf(file: File): Promise<Reference> {
   }
 }
 
+/** Read text-only DOCX without extracting other embedded files. Stream with a
+ * fixed output bound so a highly compressed archive cannot exhaust memory. */
+async function readReferenceDocx(file: File): Promise<Reference> {
+  if (file.size > 5 * 1024 * 1024)
+    throw Error("Choose a Word document up to 5 MB.");
+  const { default: JSZip } = await import("jszip");
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const item = zip.file("word/document.xml");
+  if (!item) throw Error("This Word document could not be read.");
+  // JSZip's browser stream helper is implemented but omitted from the
+  // package's JSZipObject TypeScript declaration.
+  type ByteStream = {
+    on(event: "data", callback: (chunk: Uint8Array) => void): ByteStream;
+    on(event: "error", callback: (error: Error) => void): ByteStream;
+    on(event: "end", callback: () => void): ByteStream;
+    resume(): ByteStream;
+    pause(): ByteStream;
+  };
+  const stream = (
+    item as unknown as { internalStream(type: "uint8array"): ByteStream }
+  ).internalStream("uint8array");
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  await new Promise<void>((resolve, reject) => {
+    stream
+      .on("data", (chunk) => {
+        bytes += chunk.length;
+        if (bytes > 1024 * 1024) {
+          stream.pause();
+          reject(
+            Error("This Word document is too large. Use a shorter reference."),
+          );
+          return;
+        }
+        chunks.push(chunk);
+      })
+      .on("error", reject)
+      .on("end", resolve)
+      .resume();
+  });
+  const xml = new TextDecoder().decode(
+    new Uint8Array(
+      await new Blob(chunks.map((c) => new Uint8Array(c))).arrayBuffer(),
+    ),
+  );
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  if (doc.getElementsByTagName("parsererror").length)
+    throw Error("This Word document could not be read.");
+  const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const text = Array.from(doc.getElementsByTagNameNS(ns, "p"))
+    .map((p) =>
+      Array.from(p.getElementsByTagNameNS(ns, "t"))
+        .map((t) => t.textContent ?? "")
+        .join(""),
+    )
+    .join("\n")
+    .trim();
+  if (!text || text.length > 60000)
+    throw Error("Use a shorter Word document with selectable text.");
+  return { name: file.name, text };
+}
+
 export function DocumentAssistant({
   fields,
   scope,
@@ -103,6 +166,11 @@ export function DocumentAssistant({
   const [proposal, setProposal] = useState<AssistantProposal | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reference, setReference] = useState<Reference | null>(null);
+  const [shareReference, setShareReference] = useState(false);
+  const latestFields = useRef(fields);
+  useEffect(() => {
+    latestFields.current = fields;
+  }, [fields]);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState("");
@@ -155,7 +223,7 @@ export function DocumentAssistant({
 
   async function send(
     text: string,
-    attachment = reference,
+    attachment = shareReference ? reference : null,
     displayText = text,
   ) {
     const prompt = text.trim();
@@ -227,17 +295,37 @@ export function DocumentAssistant({
     setReading(true);
     setProblem("");
     try {
-      const next = await readReferencePdf(file);
+      const next = /\.docx$/i.test(file.name)
+        ? await readReferenceDocx(file)
+        : await readReferencePdf(file);
       setReference(next);
-      setMode("chat");
-      await send(
-        "Read this reference PDF and propose updates for the saved sender fields that are supported by the information. Ask about missing or ambiguous offer details.",
-        next,
-        "Attached: " + next.name,
+      setShareReference(false);
+      setMode("fields");
+      const result = resumeFieldProposal(
+        next.text,
+        automationVariables(latestFields.current),
       );
+      applyDirect(result.proposal, "Attached: " + next.name);
+      if (result.missing.length) {
+        const remaining = result.missing.slice(0, 5).join(", ");
+        setHistory((previous) => [
+          ...previous.slice(-19),
+          {
+            role: "assistant",
+            content:
+              "Please enter: " +
+              remaining +
+              (result.missing.length > 5
+                ? " and " + (result.missing.length - 5) + " more."
+                : "."),
+          },
+        ]);
+      }
     } catch (error) {
       setProblem(
-        error instanceof Error ? error.message : "Could not read this PDF.",
+        error instanceof Error
+          ? error.message
+          : "Could not read this reference.",
       );
     } finally {
       setReading(false);
@@ -482,14 +570,28 @@ export function DocumentAssistant({
                   </span>
                   <button
                     type="button"
-                    aria-label="Remove reference PDF"
+                    aria-label="Remove reference"
                     disabled={busy || reading}
                     className="btn-quiet"
-                    onClick={() => setReference(null)}
+                    onClick={() => {
+                      setReference(null);
+                      setShareReference(false);
+                    }}
                   >
                     <X className="size-4" />
                   </button>
                 </div>
+              )}
+              {reference && mode === "chat" && (
+                <label className="flex items-start gap-2 text-xs text-(--secondary)">
+                  <input
+                    type="checkbox"
+                    checked={shareReference}
+                    onChange={(e) => setShareReference(e.target.checked)}
+                    disabled={busy || reading}
+                  />
+                  Include the uploaded text in the next AI request.
+                </label>
               )}
               {!!variables.length && (
                 <div
@@ -593,10 +695,10 @@ export function DocumentAssistant({
               <div className="flex items-center justify-between gap-2">
                 <input
                   type="file"
-                  accept=".pdf,application/pdf"
+                  accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   className="sr-only"
                   ref={fileInput}
-                  aria-label="Attach reference PDF"
+                  aria-label="Attach resume or reference"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
@@ -610,7 +712,7 @@ export function DocumentAssistant({
                   onClick={() => fileInput.current?.click()}
                 >
                   <Paperclip className="size-4" />
-                  {reading ? "Reading PDF…" : "Attach PDF"}
+                  {reading ? "Reading…" : "Attach resume"}
                 </button>
                 {busy ? (
                   <button

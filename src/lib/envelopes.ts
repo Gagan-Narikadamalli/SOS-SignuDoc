@@ -388,6 +388,10 @@ type PersistedFieldRecord = FieldRecord & {
 export type DashboardEnvelopeListItem = LibraryMeta & {
   contextLine: string;
   createdAtLabel: string;
+  pageCount?: number;
+  signerCount?: number;
+  fieldCount?: number;
+  sourceFilename?: string;
   /** Out for signature and past its deadline. */
   expired?: boolean;
   id: string;
@@ -2382,6 +2386,10 @@ async function listEnvelopes(
         envelope.userId === viewerUserId ? row.description : undefined,
       location: envelope.userId === viewerUserId ? row.location : undefined,
       updatedAtLabel: formatShortDate(envelope.updatedAt),
+      pageCount: envelope.pageCount,
+      signerCount: signers.length,
+      fieldCount: fields.length,
+      sourceFilename: envelope.sourcePdfFilename,
       contextLine: buildDashboardContextLine(envelope, signers, fields),
       createdAtLabel: formatShortDate(envelope.createdAt),
       expired: isEnvelopeExpired(envelope, now),

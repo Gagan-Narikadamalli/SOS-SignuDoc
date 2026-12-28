@@ -5,7 +5,12 @@ import {
   renumberPrefills,
   nextPrefill,
 } from "@/lib/field-design";
-import { copyField, alignFields, operations } from "@/lib/field-operations";
+import {
+  copyField,
+  alignFields,
+  operations,
+  snapFieldToNearby,
+} from "@/lib/field-operations";
 import {
   applyNearbyStyle,
   automaticPrefill,
@@ -774,6 +779,7 @@ function PrepareLiveShellContent({
   const [more, setMore] = useState<string[]>([]);
 
   const [snap, setSnap] = useState(false);
+  const [snapNearby, setSnapNearby] = useState(false);
   const [clipboardId, setClipboardId] = useState<string>();
   const [previewSigner, setPreviewSigner] = useState("");
   // Users can place or type while PDF.js is still reading this page.
@@ -873,9 +879,15 @@ function PrepareLiveShellContent({
         dragging: false,
       };
     });
-    setSelectedFieldId(null);
+    const target = undo ? history.past.at(-1) : history.future[0];
+    if (target) {
+      const ids = new Set(
+        target.filter((f) => f.page === activePage).map((f) => f.id),
+      );
+      if (selectedFieldId && !ids.has(selectedFieldId)) selectField(null);
+      setMore((current) => current.filter((id) => ids.has(id)));
+    }
     setArmedTool(null);
-    setMore([]);
   }
   const [isMobileToolsOpen, setIsMobileToolsOpen] = useState(false);
   const openMobileToolsRef = useRef<HTMLButtonElement>(null);
@@ -1928,6 +1940,31 @@ function PrepareLiveShellContent({
                   <p className="text-sm font-bold text-(--fg)">
                     {`Page ${activePage} of ${pageCount}`}
                   </p>
+                  {pageCount > 1 && (
+                    <label className="mt-1 flex items-center justify-center gap-1 text-xs text-(--secondary)">
+                      Jump to
+                      <select
+                        aria-label="Jump to page"
+                        value={activePage}
+                        className="field-input min-h-7 max-w-24 py-0.5 text-xs"
+                        onChange={(e) =>
+                          changePage(
+                            Number(e.target.value),
+                            pageCount,
+                            setActivePage,
+                            setSelectedFieldId,
+                            setArmedTool,
+                          )
+                        }
+                      >
+                        {record.pages.map((p) => (
+                          <option value={p.pageNumber} key={p.pageNumber}>
+                            {p.pageNumber}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
                 <button
                   aria-label="Next page"
@@ -2031,6 +2068,14 @@ function PrepareLiveShellContent({
                   />
                   Snap to 6 pt
                 </label>
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={snapNearby}
+                    onChange={(e) => setSnapNearby(e.target.checked)}
+                  />
+                  Snap to nearby fields
+                </label>
                 <span className="text-(--secondary)">
                   {selectedField
                     ? "Move with arrows · Shift for 10 pt"
@@ -2099,7 +2144,11 @@ function PrepareLiveShellContent({
                       type="button"
                       className="rounded-lg border border-slate-200 px-2 py-1 font-semibold disabled:opacity-50"
                       key={op}
-                      disabled={!more.length}
+                      disabled={
+                        op.startsWith("Distribute")
+                          ? more.length < 2
+                          : !more.length
+                      }
                       onClick={() =>
                         setFields((current) =>
                           alignFields(current, selectedField, more, op),
@@ -2323,36 +2372,43 @@ function PrepareLiveShellContent({
                             }
                             onInteractionChange={(active) => {
                               setIsFieldInteracting(active);
-                              if (!active && snap) {
+                              if (!active && (snap || snapNearby)) {
                                 setFields((prev) =>
-                                  prev.map((f) =>
-                                    f.id !== field.id
-                                      ? f
-                                      : {
-                                          ...f,
-                                          ...moveFieldRect({
-                                            rect: f,
-                                            deltaX:
-                                              (Math.round(
-                                                (f.x *
-                                                  activePageRecord.widthPt) /
-                                                  6,
-                                              ) *
-                                                6) /
-                                                activePageRecord.widthPt -
-                                              f.x,
-                                            deltaY:
-                                              (Math.round(
-                                                (f.y *
-                                                  activePageRecord.heightPt) /
-                                                  6,
-                                              ) *
-                                                6) /
-                                                activePageRecord.heightPt -
-                                              f.y,
-                                          }),
-                                        },
-                                  ),
+                                  prev.map((f) => {
+                                    if (f.id !== field.id) return f;
+                                    const grid = snap
+                                      ? moveFieldRect({
+                                          rect: f,
+                                          deltaX:
+                                            (Math.round(
+                                              (f.x * activePageRecord.widthPt) /
+                                                6,
+                                            ) *
+                                              6) /
+                                              activePageRecord.widthPt -
+                                            f.x,
+                                          deltaY:
+                                            (Math.round(
+                                              (f.y *
+                                                activePageRecord.heightPt) /
+                                                6,
+                                            ) *
+                                              6) /
+                                              activePageRecord.heightPt -
+                                            f.y,
+                                        })
+                                      : f;
+                                    return {
+                                      ...f,
+                                      ...(snapNearby
+                                        ? snapFieldToNearby(
+                                            { ...f, ...grid },
+                                            prev,
+                                            activePageRecord,
+                                          )
+                                        : grid),
+                                    };
+                                  }),
                                 );
                               }
                               if (!active)

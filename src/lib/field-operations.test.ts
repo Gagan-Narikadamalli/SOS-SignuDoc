@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alignFields, setGeometryPoint } from "./field-operations.ts";
+import {
+  alignFields,
+  setGeometryPoint,
+  snapFieldToNearby,
+} from "./field-operations.ts";
 import type { FieldPlacement } from "./schemas/field.ts";
 const box = (
   id: string,
@@ -57,4 +61,46 @@ test("alignment supports individual dimensions and centers without changing unre
   assert.equal(result[3], d);
   assert.equal(result[1]!.prefillKey, "Name");
   assert.equal(result[1]!.prefillValue, "Student");
+});
+
+test("distribution preserves endpoints, dimensions, other pages and linked values", () => {
+  const a = box("a", 1, 0.1, 0.1, 0.1, 0.1);
+  const b = {
+    ...box("b", 1, 0.25, 0.25, 0.2, 0.2),
+    prefillKey: "Name",
+    prefillValue: "Student",
+  };
+  const c = box("c", 1, 0.8, 0.8, 0.1, 0.1);
+  const d = box("d", 2, 0.5, 0.5, 0.1, 0.1);
+  const result = alignFields(
+    [a, b, c, d],
+    b,
+    ["a", "c", "d"],
+    "Distribute horizontally",
+  );
+  approx(result[1]!.x, 0.4);
+  assert.equal(result[1]!.prefillValue, "Student");
+  assert.equal(result[0], a);
+  assert.equal(result[2], c);
+  assert.equal(result[3], d);
+  approx(
+    alignFields([a, b, c], b, ["a", "c"], "Distribute vertically")[1]!.y,
+    0.4,
+  );
+});
+
+test("nearby field snapping uses page points and ignores other pages", () => {
+  const a = box("a", 1, 0.101, 0.203, 0.1, 0.1);
+  const b = box("b", 1, 0.1, 0.2, 0.2, 0.2);
+  const c = box("c", 2, 0.101, 0.203, 0.1, 0.1);
+  const snapped = snapFieldToNearby(a, [a, b, c], {
+    widthPt: 600,
+    heightPt: 800,
+  });
+  approx(snapped.x, 0.1);
+  approx(snapped.y, 0.2);
+  assert.deepEqual(
+    snapFieldToNearby(a, [a, c], { widthPt: 600, heightPt: 800 }),
+    { x: a.x, y: a.y, width: a.width, height: a.height },
+  );
 });

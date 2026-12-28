@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { PdfDocumentProxy } from "./pdf-page-canvas";
 import type { FieldPlacement } from "@/lib/schemas/field";
 import type { PageSize } from "@/lib/nearby-text";
@@ -28,6 +28,7 @@ function MiniPage({
         cancel?.();
         if (!entry?.isIntersecting) {
           canvas.width = 0;
+          canvas.height = 0;
           return;
         }
         void pdf
@@ -62,6 +63,8 @@ function MiniPage({
   return (
     <canvas
       ref={ref}
+      width={0}
+      height={0}
       aria-hidden="true"
       className="absolute inset-0 size-full"
     />
@@ -93,12 +96,15 @@ export function PageRail({
     if (rect.left < view.left || rect.right > view.right)
       list.scrollLeft += rect.left - view.left - 8;
   }, [active, pages.length]);
-  const grouped = new Map<number, FieldPlacement[]>();
-  for (const f of fields) {
-    const list = grouped.get(f.page) ?? [];
-    list.push(f);
-    grouped.set(f.page, list);
-  }
+  const grouped = useMemo(() => {
+    const map = new Map<number, FieldPlacement[]>();
+    for (const f of fields) {
+      const group = map.get(f.page) ?? [];
+      group.push(f);
+      map.set(f.page, group);
+    }
+    return map;
+  }, [fields]);
   return (
     <section
       aria-label="Page previews"
