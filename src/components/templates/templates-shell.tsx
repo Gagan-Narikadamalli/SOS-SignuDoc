@@ -37,6 +37,7 @@ import type { TemplateListItem } from "@/lib/templates";
 
 type TemplatesShellProps = {
   initialState?: "error";
+  initialSearch?: string;
   templates?: readonly TemplateListItem[];
 };
 
@@ -45,10 +46,11 @@ const pageDescription =
 
 export function TemplatesShell({
   initialState,
+  initialSearch = "",
   templates = [],
 }: TemplatesShellProps) {
   const router = useRouter();
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(initialSearch);
   const [copying, setCopying] = useState<string>();
   const [copyError, setCopyError] = useState("");
   const [pendingCopy, setPendingCopy] = useState<TemplateListItem | null>(null);

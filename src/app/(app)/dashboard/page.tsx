@@ -75,11 +75,13 @@ export default async function DashboardPage({
       sort,
       ...(filter === "Expired"
         ? { deadline: "expired" as const }
-        : filter === "Sent"
-          ? { deadline: "active" as const }
-          : filter !== "All"
-            ? { status: dashboardStatusFilterMap[filter] }
-            : {}),
+        : filter === "Expiring soon"
+          ? { deadline: "soon" as const }
+          : filter === "Sent"
+            ? { deadline: "active" as const }
+            : filter !== "All"
+              ? { status: dashboardStatusFilterMap[filter] }
+              : {}),
       ...(search ? { search } : {}),
     };
 

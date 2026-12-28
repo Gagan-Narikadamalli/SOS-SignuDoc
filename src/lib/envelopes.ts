@@ -2105,6 +2105,35 @@ export function buildDetailSignerMetaLabel(
   return `${pluralize(assignedFieldCount, "field")} assigned`;
 }
 
+/** Counts only envelopes owned by the signed-in user, using the same deadline
+ * semantics as the document library. A single indexed query covers the overview. */
+export type PersonalDocumentSummary = {
+  total: number;
+  drafts: number;
+  awaiting: number;
+  completed: number;
+  expiring: number;
+};
+
+export async function getPersonalDocumentSummary(
+  userId: string,
+  database: DbExecutor = getDb(),
+): Promise<PersonalDocumentSummary> {
+  const now = Math.floor(Date.now() / 1000);
+  const counts = await queryOne<PersonalDocumentSummary>(
+    database,
+    `SELECT count(*) AS total,
+      count(*) FILTER (WHERE status = 'draft') AS drafts,
+      count(*) FILTER (WHERE status = 'sent' AND (expires_at IS NULL OR expires_at > $2)) AS awaiting,
+      count(*) FILTER (WHERE status = 'completed') AS completed,
+      count(*) FILTER (WHERE status = 'sent' AND expires_at > $2 AND expires_at <= $2::bigint + 604800) AS expiring
+      FROM envelopes WHERE user_id = $1`,
+    [userId, now],
+  );
+  if (!counts) throw new Error("Document counts unavailable.");
+  return counts;
+}
+
 /** One page of a dashboard list, newest first. */
 export type DashboardEnvelopePage = {
   envelopes: DashboardEnvelopeListItem[];
@@ -2185,7 +2214,9 @@ async function listEnvelopes(
     clauses.push(
       parsedFilters.deadline === "expired"
         ? `status = 'sent' AND expires_at IS NOT NULL AND expires_at <= ${deadlinePlaceholder}`
-        : `status = 'sent' AND (expires_at IS NULL OR expires_at > ${deadlinePlaceholder})`,
+        : parsedFilters.deadline === "soon"
+          ? `status = 'sent' AND expires_at > ${deadlinePlaceholder} AND expires_at <= ${deadlinePlaceholder}::bigint + 604800`
+          : `status = 'sent' AND (expires_at IS NULL OR expires_at > ${deadlinePlaceholder})`,
     );
     values.push(now);
     nextParamIndex += 1;

@@ -256,7 +256,7 @@ export function PeoplePanel({ part11Mode = false }: { part11Mode?: boolean }) {
     list !== null && (searching || list.total >= SEARCH_FROM_TOTAL);
 
   return (
-    <div className="space-y-5 border-t border-(--border) pt-8">
+    <div id="people" className="space-y-5 border-t border-(--border) pt-8">
       <div className="space-y-2">
         <h3 className="text-lg font-extrabold tracking-[-0.02em] text-(--fg)">
           People

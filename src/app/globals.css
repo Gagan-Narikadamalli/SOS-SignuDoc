@@ -479,8 +479,10 @@
 
 @layer components {
   .workspace-sidebar {
-    background: var(--navy);
-    color: #e9f2fa;
+    background: var(--paper);
+    color: var(--navy);
+    border-right: 1px solid var(--border);
+    border-top: 3px solid var(--sos-gold);
   }
   .workspace-topbar {
     background: var(--paper);
@@ -491,10 +493,33 @@
     margin-inline: auto;
     padding: clamp(1rem, 2.4vw, 2rem);
   }
+  .workspace-nav-link {
+    color: var(--secondary);
+  }
+  .workspace-nav-link:hover {
+    color: var(--navy);
+    background: var(--surface);
+  }
   .workspace-nav-link[data-active="true"] {
-    background: #294c66;
-    color: white;
-    box-shadow: inset 3px 0 0 #8cc6e9;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .workspace-nav-heading {
+    padding: 0 0.75rem;
+    margin-bottom: 0.375rem;
+    color: var(--tertiary);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.055em;
+    text-transform: uppercase;
+  }
+  #organization,
+  #people,
+  #email-setup,
+  #teams,
+  #audit-activity {
+    scroll-margin-top: 5rem;
   }
   .document-list-row:hover {
     background: var(--accent-softer);

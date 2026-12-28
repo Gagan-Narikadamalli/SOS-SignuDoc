@@ -146,7 +146,7 @@ export function TeamsPanel() {
   }
 
   return (
-    <div className="space-y-5 border-t border-(--border) pt-8">
+    <div id="teams" className="space-y-5 border-t border-(--border) pt-8">
       <div className="space-y-2">
         <h3 className="text-lg font-extrabold tracking-[-0.02em] text-(--fg)">
           Teams

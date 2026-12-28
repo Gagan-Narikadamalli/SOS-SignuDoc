@@ -8,6 +8,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { EditorBrandMark } from "@/components/layout/brand";
 import Editor, {
   type IRangeStyle,
   type IRange,
@@ -738,6 +739,9 @@ function WordEditor({
           <ChevronLeft size={16} />
           Back
         </button>
+        <span className="hidden shrink-0 sm:block">
+          <EditorBrandMark />
+        </span>
         <input
           aria-label="Document name"
           maxLength={160}
@@ -772,7 +776,7 @@ function WordEditor({
       {conversion && (
         <div
           editor-component="menu"
-          className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-indigo-50 px-5 py-2 text-xs text-indigo-950"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-(--accent-softer) px-5 py-2 text-xs text-(--accent-ink)"
         >
           <strong>
             PDF to Word · {conversion.pages}{" "}

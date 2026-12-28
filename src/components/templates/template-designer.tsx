@@ -16,6 +16,7 @@ import {
   ArrowUp,
   ArrowDown,
 } from "lucide-react";
+import { EditorBrandMark } from "@/components/layout/brand";
 import { PrepareLiveShell } from "@/components/envelopes/prepare-live-shell";
 import { ShellButton } from "@/components/shared/form-shell";
 import { loadPdfJsModule } from "@/lib/pdfjs-client";
@@ -44,6 +45,7 @@ type Props = {
   existing?: NonNullable<Awaited<ReturnType<typeof getTemplateDesign>>>;
   uploadPrefix?: string | null;
   preview?: boolean;
+  startWriting?: boolean;
 };
 
 async function measurePdf(source: string | File) {
@@ -73,6 +75,7 @@ export function TemplateDesigner({
   uploadPrefix,
   maxRoles,
   preview,
+  startWriting,
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(existing?.name ?? "");
@@ -104,7 +107,9 @@ export function TemplateDesigner({
       });
     return () => controller.abort();
   }, [editing, documentSource, pageCount, textPages]);
-  const [writing, setWriting] = useState<"new" | "edit" | "pdf" | File>();
+  const [writing, setWriting] = useState<
+    "new" | "edit" | "pdf" | File | undefined
+  >(startWriting && !existing ? "new" : undefined);
   const [original, setOriginal] = useState<File>();
   const [conversion, setConversion] =
     useState<Awaited<ReturnType<typeof import("./import-pdf").importPdf>>>();
@@ -460,7 +465,7 @@ export function TemplateDesigner({
           <button
             type="button"
             aria-label="Keep as PDF"
-            className="cursor-pointer space-y-2 rounded-xl border border-(--border-strong) p-5 text-left hover:border-(--accent) hover:bg-indigo-50"
+            className="cursor-pointer space-y-2 rounded-xl border border-(--border-strong) p-5 text-left hover:border-(--accent) hover:bg-(--accent-softer)"
             onClick={() => keepPdf(original)}
           >
             <FileUp className="text-(--accent)" />
@@ -473,7 +478,7 @@ export function TemplateDesigner({
           <button
             type="button"
             aria-label="Open as Word"
-            className="cursor-pointer space-y-2 rounded-xl border border-(--border-strong) p-5 text-left hover:border-(--accent) hover:bg-indigo-50"
+            className="cursor-pointer space-y-2 rounded-xl border border-(--border-strong) p-5 text-left hover:border-(--accent) hover:bg-(--accent-softer)"
             onClick={() =>
               conversion ? setWriting("pdf") : void convertPdf(original)
             }
@@ -529,9 +534,12 @@ export function TemplateDesigner({
 
   return (
     <main className="mx-auto max-w-2xl space-y-5 px-4 py-10">
-      <Link href="/templates" className="btn-quiet">
-        ← Templates
-      </Link>
+      <div className="flex items-center justify-between gap-4">
+        <Link href="/templates" className="btn-quiet">
+          ← Templates
+        </Link>
+        <EditorBrandMark />
+      </div>
       <form
         className="panel space-y-6 p-6 sm:p-9"
         onSubmit={(event) => {

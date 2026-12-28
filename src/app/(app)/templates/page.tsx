@@ -3,7 +3,15 @@ import { getAuthSession } from "@/lib/auth/server";
 import { getDb } from "@/lib/db/connection";
 import { listTemplatesForUser } from "@/lib/templates";
 
-export default async function TemplatesPage() {
+export default async function TemplatesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const search = ((Array.isArray(params.q) ? params.q[0] : params.q) ?? "")
+    .trim()
+    .slice(0, 160);
   let templates: Awaited<ReturnType<typeof listTemplatesForUser>> = [];
   let initialState: "error" | undefined;
 
@@ -17,5 +25,12 @@ export default async function TemplatesPage() {
     initialState = "error";
   }
 
-  return <TemplatesShell initialState={initialState} templates={templates} />;
+  return (
+    <TemplatesShell
+      key={search}
+      initialSearch={search}
+      initialState={initialState}
+      templates={templates}
+    />
+  );
 }

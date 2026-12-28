@@ -6,7 +6,11 @@ import type pg from "pg";
 
 import { openTestDatabase } from "./db/test-database.ts";
 import { resolveEnvelopeViewerAccess } from "./envelope-access.ts";
-import { listAllEnvelopesForAdmin, listEnvelopesForUser } from "./envelopes.ts";
+import {
+  getPersonalDocumentSummary,
+  listAllEnvelopesForAdmin,
+  listEnvelopesForUser,
+} from "./envelopes.ts";
 
 // Who can see an envelope: its sender, and any administrator once it has
 // been sent. Run with `npm run test:db`.
@@ -269,6 +273,17 @@ test("document filters run before pagination and separate active from expired", 
   };
   assert.deepEqual(await query({ deadline: "expired", limit: 1 }), {
     ids: [old],
+    hasMore: false,
+  });
+  assert.deepEqual(await getPersonalDocumentSummary(sender.userId, database), {
+    total: 3,
+    drafts: 1,
+    awaiting: 1,
+    completed: 0,
+    expiring: 1,
+  });
+  assert.deepEqual(await query({ deadline: "soon", limit: 1 }), {
+    ids: [active],
     hasMore: false,
   });
   assert.deepEqual(await query({ deadline: "active", limit: 1 }), {

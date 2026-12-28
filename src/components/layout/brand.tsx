@@ -12,6 +12,7 @@ type BrandProps = {
   href?: string;
   labelClassName?: string;
   showOrganization?: boolean;
+  onClick?: () => void;
 };
 
 export function Brand({
@@ -20,6 +21,7 @@ export function Brand({
   href = "/",
   labelClassName = "",
   showOrganization = false,
+  onClick,
 }: BrandProps) {
   const { logoUrl, productName } = useBranding();
 
@@ -33,6 +35,7 @@ export function Brand({
           className,
         )}
         href={href}
+        onClick={onClick}
       >
         <BrandLogo
           src={logoUrl}
@@ -70,6 +73,7 @@ export function Brand({
         aria-label={productName}
         className={cn("inline-flex min-w-0 items-center", className)}
         href={href}
+        onClick={onClick}
       >
         <BrandLogo compact={compact} src={logoUrl} />
       </Link>
@@ -84,6 +88,7 @@ export function Brand({
         className,
       )}
       href={href}
+      onClick={onClick}
     >
       <BrandMark />
       {!compact ? (

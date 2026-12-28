@@ -464,7 +464,7 @@ export function SecurityPanel({
         </div>
       </div>
 
-      <div className="space-y-3">
+      <div id="audit-activity" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h4 className="text-[0.9375rem] font-bold text-(--fg)">
             Site audit trail

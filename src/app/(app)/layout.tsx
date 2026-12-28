@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { BrandingProvider } from "@/components/layout/branding-provider";
+import { isAdminUser } from "@/lib/auth/admin";
 import { getAuthSession } from "@/lib/auth/server";
 import { buildBranding } from "@/lib/branding";
 import { getInstallMetadata } from "@/lib/install";
@@ -25,7 +26,10 @@ export default async function AuthenticatedAppLayout({
     redirect("/login");
   }
 
-  const settings = await getSettings();
+  const [settings, isAdmin] = await Promise.all([
+    getSettings(),
+    isAdminUser(session.user.id),
+  ]);
 
   // The install requires two-step sign-in and this person has not set it
   // up: nothing else until they have.
@@ -36,6 +40,8 @@ export default async function AuthenticatedAppLayout({
   return (
     <BrandingProvider branding={buildBranding(settings)}>
       <AppShell
+        isAdmin={isAdmin}
+        hosted={settings.hosted}
         user={{
           email: session.user.email,
           name: session.user.name,

@@ -64,7 +64,14 @@ export type DashboardPagination = {
 };
 
 export type DashboardFilter =
-  "All" | "Draft" | "Sent" | "Completed" | "Declined" | "Voided" | "Expired";
+  | "All"
+  | "Draft"
+  | "Sent"
+  | "Completed"
+  | "Declined"
+  | "Voided"
+  | "Expired"
+  | "Expiring soon";
 
 type EnvelopeStatus = "draft" | "sent" | "completed" | "declined" | "voided";
 
@@ -76,10 +83,11 @@ export const filterOptions: readonly DashboardFilter[] = [
   "Declined",
   "Voided",
   "Expired",
+  "Expiring soon",
 ];
 
 export const dashboardStatusFilterMap: Record<
-  Exclude<DashboardFilter, "All" | "Expired">,
+  Exclude<DashboardFilter, "All" | "Expired" | "Expiring soon">,
   EnvelopeStatus
 > = {
   Completed: "completed",
@@ -494,7 +502,11 @@ const statusIcon = {
   voided: Ban,
 };
 
-function StatusPill({ envelope }: { envelope: DashboardEnvelopeListItem }) {
+export function StatusPill({
+  envelope,
+}: {
+  envelope: DashboardEnvelopeListItem;
+}) {
   const Icon = envelope.expired ? Clock3 : statusIcon[envelope.status];
   return (
     <span
