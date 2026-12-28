@@ -273,3 +273,20 @@ export function describeSigningOrderCount(
     ? `${signers} · ${String(approverCount)} ${approverCount === 1 ? "approver" : "approvers"}`
     : signers;
 }
+
+/** Join or split the selected recipient from the preceding signing step,
+ * preserving every other parallel group and the recipient order. */
+export function changeSigningStepBoundary(
+  steps: readonly number[],
+  index: number,
+  joinPrevious: boolean,
+): number[] {
+  const current = normalizeSigningSteps(steps);
+  if (index <= 0 || index >= current.length) return current;
+  const boundaries = current.map(
+    (step, i) => i === 0 || current[i - 1] !== step,
+  );
+  boundaries[index] = !joinPrevious;
+  let group = 0;
+  return boundaries.map((boundary) => (boundary ? ++group : group));
+}

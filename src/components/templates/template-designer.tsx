@@ -5,7 +5,10 @@ import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import type { TextSample } from "@/lib/nearby-text";
 import dynamic from "next/dynamic";
-import { normalizeSigningSteps } from "@/lib/signing-steps";
+import {
+  normalizeSigningSteps,
+  changeSigningStepBoundary,
+} from "@/lib/signing-steps";
 import { renumberPrefills } from "@/lib/field-design";
 import Link from "next/link";
 import {
@@ -204,6 +207,42 @@ export function TemplateDesigner({
     setRoles(
       reordered.map((role, i) => ({ ...role, step: positions[i]!.step })),
     );
+  }
+  function changeRoleKind(id: string, kind: "signer" | "approver") {
+    const role = roles.find((r) => r.id === id);
+    if (!role || role.kind === kind) return;
+    if (kind === "approver") {
+      const target = roles.find((r) => r.id !== id && r.kind !== "approver");
+      if (
+        !target ||
+        workingFields.some((f) => f.signerId === id && !f.prefillKey)
+      ) {
+        setError(
+          "Keep at least one signer and reassign this role’s signer fields before changing it to an approver.",
+        );
+        return;
+      }
+      setWorkingFields((previous) =>
+        previous.map((f) =>
+          f.signerId === id ? { ...f, signerId: target.id } : f,
+        ),
+      );
+    }
+    setRoles((previous) =>
+      previous.map((r) => (r.id === id ? { ...r, kind } : r)),
+    );
+    setError("");
+  }
+  function changeRoleTiming(index: number, joinPrevious: boolean) {
+    setRoles((previous) => {
+      const ordered = sequence(previous);
+      const steps = changeSigningStepBoundary(
+        ordered.map((r) => r.step!),
+        index,
+        joinPrevious,
+      );
+      return ordered.map((r, i) => ({ ...r, step: steps[i] }));
+    });
   }
   function removeRole(id: string, target: string) {
     const next = roles.filter((role) => role.id !== id);
@@ -679,77 +718,167 @@ export function TemplateDesigner({
             enter names and email addresses when you use the template.
           </p>
           {roles.map((role, index) => (
-            <div className="flex items-center gap-2" key={role.id}>
-              <span className="pill pill-neutral">
-                {role.step ?? index + 1}
-              </span>
-              <input
-                required
-                aria-label={"Role " + (index + 1)}
-                className="field-input min-w-0"
-                maxLength={60}
-                value={role.name}
-                onChange={(event) =>
-                  setRoles(
-                    roles.map((r) =>
-                      r === role ? { ...r, name: event.target.value } : r,
-                    ),
-                  )
-                }
-              />
-              {role.kind === "approver" && <span>Approver</span>}
-              {roles.length > 1 && (
-                <div className="flex">
+            <div
+              className="space-y-3 rounded-xl border border-(--border) bg-(--paper) p-3"
+              key={role.id}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-(--accent-ink)">
+                  Recipient {index + 1}
+                </span>
+                <span className="text-(--secondary)">
+                  {
+                    workingFields.filter(
+                      (f) => f.signerId === role.id && !f.prefillKey,
+                    ).length
+                  }{" "}
+                  assigned fields
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="pill pill-neutral">
+                  {role.step ?? index + 1}
+                </span>
+                <input
+                  required
+                  aria-label={"Role " + (index + 1)}
+                  className="field-input min-w-0"
+                  maxLength={60}
+                  value={role.name}
+                  onChange={(event) =>
+                    setRoles(
+                      roles.map((r) =>
+                        r === role ? { ...r, name: event.target.value } : r,
+                      ),
+                    )
+                  }
+                />
+
+                {roles.length > 1 && (
+                  <div className="flex">
+                    <button
+                      type="button"
+                      className="btn-quiet px-2 disabled:opacity-30"
+                      title={"Move " + role.name + " earlier"}
+                      aria-label={"Move role " + (index + 1) + " up"}
+                      disabled={!!removing || index === 0}
+                      onClick={() => moveRole(index, -1)}
+                    >
+                      <ArrowUp className="size-4" />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-quiet px-2 disabled:opacity-30"
+                      title={"Move " + role.name + " later"}
+                      aria-label={"Move role " + (index + 1) + " down"}
+                      disabled={!!removing || index === roles.length - 1}
+                      onClick={() => moveRole(index, 1)}
+                    >
+                      <ArrowDown className="size-4" />
+                    </button>
+                  </div>
+                )}
+                {roles.length > 1 && (
                   <button
                     type="button"
-                    className="btn-quiet px-2 disabled:opacity-30"
-                    title={"Move " + role.name + " earlier"}
-                    aria-label={"Move role " + (index + 1) + " up"}
-                    disabled={!!removing || index === 0}
-                    onClick={() => moveRole(index, -1)}
+                    title={"Remove " + role.name}
+                    aria-label={"Remove role " + (index + 1)}
+                    className="btn-quiet px-2"
+                    disabled={!!removing}
+                    onClick={() => {
+                      const next = roles.find(
+                        (r) => r !== role && r.kind !== "approver",
+                      );
+                      if (
+                        !next ||
+                        !workingFields.some(
+                          (f) => f.signerId === role.id && !f.prefillKey,
+                        )
+                      ) {
+                        removeRole(role.id, next?.id ?? "");
+                        return;
+                      }
+                      setRemoving(role.id);
+                      setDestination(next.id);
+                      setError("");
+                    }}
                   >
-                    <ArrowUp className="size-4" />
+                    <Trash2 className="size-4" />
                   </button>
-                  <button
-                    type="button"
-                    className="btn-quiet px-2 disabled:opacity-30"
-                    title={"Move " + role.name + " later"}
-                    aria-label={"Move role " + (index + 1) + " down"}
-                    disabled={!!removing || index === roles.length - 1}
-                    onClick={() => moveRole(index, 1)}
-                  >
-                    <ArrowDown className="size-4" />
-                  </button>
-                </div>
-              )}
-              {roles.length > 1 && (
-                <button
-                  type="button"
-                  title={"Remove " + role.name}
-                  aria-label={"Remove role " + (index + 1)}
-                  className="btn-quiet px-2"
-                  disabled={!!removing}
-                  onClick={() => {
-                    const next = roles.find(
-                      (r) => r !== role && r.kind !== "approver",
-                    );
-                    if (
-                      !next ||
-                      !workingFields.some(
-                        (f) => f.signerId === role.id && !f.prefillKey,
+                )}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1 text-xs font-semibold">
+                  Role type
+                  <select
+                    className="field-input"
+                    aria-label={"Role type " + (index + 1)}
+                    value={role.kind ?? "signer"}
+                    disabled={!!removing}
+                    onChange={(e) =>
+                      changeRoleKind(
+                        role.id,
+                        e.target.value === "approver" ? "approver" : "signer",
                       )
-                    ) {
-                      removeRole(role.id, next?.id ?? "");
-                      return;
                     }
-                    setRemoving(role.id);
-                    setDestination(next.id);
-                    setError("");
-                  }}
-                >
-                  <Trash2 className="size-4" />
-                </button>
+                  >
+                    <option value="signer">Signer</option>
+                    <option
+                      value="approver"
+                      disabled={
+                        role.kind !== "approver" &&
+                        (!roles.some(
+                          (r) => r.id !== role.id && r.kind !== "approver",
+                        ) ||
+                          workingFields.some(
+                            (f) => f.signerId === role.id && !f.prefillKey,
+                          ))
+                      }
+                    >
+                      Approver
+                    </option>
+                  </select>
+                </label>
+                <label className="grid gap-1 text-xs font-semibold">
+                  Signing order
+                  <select
+                    className="field-input"
+                    aria-label={"Signing order " + (index + 1)}
+                    disabled={index === 0 || !!removing}
+                    value={
+                      index > 0 &&
+                      sequence(roles)[index]?.step ===
+                        sequence(roles)[index - 1]?.step
+                        ? "together"
+                        : "after"
+                    }
+                    onChange={(e) =>
+                      changeRoleTiming(index, e.target.value === "together")
+                    }
+                  >
+                    <option value="after">
+                      {index === 0 ? "First recipient" : "After previous step"}
+                    </option>
+                    {index > 0 && (
+                      <option value="together">With previous recipient</option>
+                    )}
+                  </select>
+                </label>
+              </div>
+              {role.kind === "approver" && (
+                <p className="text-xs text-(--secondary)">
+                  Approves the document without filling fields.
+                </p>
               )}
+              {role.kind !== "approver" &&
+                workingFields.some(
+                  (f) => f.signerId === role.id && !f.prefillKey,
+                ) && (
+                  <p className="text-xs text-(--secondary)">
+                    Reassign this role’s fields before changing it to an
+                    approver.
+                  </p>
+                )}
             </div>
           ))}
           {removing && (

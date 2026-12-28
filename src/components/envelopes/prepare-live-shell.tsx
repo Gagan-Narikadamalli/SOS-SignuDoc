@@ -205,7 +205,10 @@ type FieldEditorProps = {
   fieldName: string;
   page: { widthPt: number; heightPt: number };
   onFormat: (
-    patch: Pick<Partial<FieldPlacement>, "width" | "height" | "textStyle">,
+    patch: Pick<
+      Partial<FieldPlacement>,
+      "x" | "y" | "width" | "height" | "textStyle"
+    >,
   ) => void;
   onValue: (value: string) => void;
   isTemplate: boolean;
@@ -1012,7 +1015,7 @@ function PrepareLiveShellContent({
         onFormat: (
           patch: Pick<
             Partial<FieldPlacement>,
-            "width" | "height" | "textStyle"
+            "x" | "y" | "width" | "height" | "textStyle"
           >,
         ) => updateField(selectedField.id, patch, setFields),
         onAddCheckbox: () =>
@@ -1586,7 +1589,7 @@ function PrepareLiveShellContent({
     <CanvasShell
       backHref={backHref}
       backLabel={
-        preview ? "Edit fields" : template ? "Settings" : "Save & close"
+        preview ? "Edit fields" : template ? "Settings & roles" : "Save & close"
       }
       nextDisabled={template ? Boolean(preview && choiceProblem) : !canContinue}
       nextLabel={
@@ -1851,9 +1854,8 @@ function PrepareLiveShellContent({
           )}
           {template && !preview && (
             <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
-              Select a blue sender box, enter a field name and save it for reuse
-              or AI automation. Keep reusable defaults here; personalize
-              employee information through Use template.
+              Save a name for each reusable sender field. Personalize the values
+              when using the template.
             </p>
           )}
           {preview && (
@@ -2039,8 +2041,34 @@ function PrepareLiveShellContent({
             {!preview && selectedField && pageFields.length > 1 && (
               <details key={selectedField.id} className="mt-2 text-xs">
                 <summary className="cursor-pointer font-bold">
-                  Align or match other fields on this page
+                  Align fields · {more.length + 1} selected
                 </summary>
+                <p className="mt-2 text-(--secondary)">
+                  Selected field is the alignment reference.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn-quiet text-xs"
+                    onClick={() =>
+                      setMore(
+                        pageFields
+                          .filter((f) => f.id !== selectedField.id)
+                          .map((f) => f.id),
+                      )
+                    }
+                  >
+                    Select all on page
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-quiet text-xs"
+                    disabled={!more.length}
+                    onClick={() => setMore([])}
+                  >
+                    Clear selection
+                  </button>
+                </div>
                 <div className="my-2 flex max-h-28 flex-wrap gap-3 overflow-auto">
                   {numbered
                     .filter(
@@ -3067,7 +3095,7 @@ function FieldEditor({
                   </button>
                   <span className="text-xs font-semibold text-(--secondary)">
                     {isNamedSenderVariable(field.prefillKey)
-                      ? "AI-ready after saving"
+                      ? "Linked field"
                       : "Manual field"}
                   </span>
                 </div>
@@ -3077,10 +3105,8 @@ function FieldEditor({
                   ))}
                 </datalist>
                 <p className="mt-2 text-xs text-(--secondary)">
-                  Save a descriptive name such as Employee name, Start date,
-                  Location or Pay. Reuse that exact name in multiple boxes to
-                  link them. Only named sender fields are available to document
-                  AI. Recipients cannot edit these values.
+                  Reuse a field name to update every linked box at once.
+                  Recipients cannot edit sender values.
                 </p>
               </div>
             ) : null}
@@ -3519,7 +3545,7 @@ function updateField(
   fieldId: string,
   patch: Pick<
     Partial<PrepareField>,
-    "label" | "options" | "textStyle" | "width" | "height"
+    "label" | "options" | "textStyle" | "width" | "height" | "x" | "y"
   >,
   setFields: Dispatch<SetStateAction<PrepareField[]>>,
 ) {

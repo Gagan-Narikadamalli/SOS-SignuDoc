@@ -1,3 +1,4 @@
+import { setGeometryPoint } from "@/lib/field-operations";
 import { autoSizes } from "@/lib/prefill-size";
 import { FontPicker } from "@/components/ui/font-picker";
 import { documentFontCss } from "@/lib/document-fonts";
@@ -106,7 +107,10 @@ export function BoxText({
   );
 }
 
-type Change = Pick<Partial<FieldPlacement>, "width" | "height" | "textStyle">;
+type Change = Pick<
+  Partial<FieldPlacement>,
+  "x" | "y" | "width" | "height" | "textStyle"
+>;
 export function FieldAppearance({
   field,
   page,
@@ -263,43 +267,75 @@ export function FieldAppearance({
           </p>
         </>
       )}
-      <div className="grid grid-cols-2 gap-2">
-        {(["width", "height"] as const).map((axis) => {
-          const extent = axis === "width" ? page.widthPt : page.heightPt;
-          const limit = 1 - (axis === "width" ? field.x : field.y);
-          const points = Math.round(field[axis] * extent * 10) / 10;
-          return (
-            <label key={axis} className="text-xs font-semibold">
-              {axis === "width" ? "Width" : "Height"} (pt)
-              <input
-                className="field-input mt-1"
-                type="number"
-                min="1"
-                step="0.5"
-                max={limit * extent}
-                key={points}
-                defaultValue={points}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") e.currentTarget.blur();
-                }}
-                onBlur={(e) => {
-                  const size = Math.min(
-                    limit,
-                    Math.max(1, Number(e.target.value) || points) / extent,
-                  );
-                  e.target.value = String(Math.round(size * extent * 10) / 10);
-                  if (Number(e.target.value) !== points)
+      <div className="space-y-2 rounded-lg border border-(--border) p-2.5">
+        <p className="text-xs font-bold text-(--fg)">Position &amp; size</p>
+        <div className="grid grid-cols-2 gap-2">
+          {(["x", "y", "width", "height"] as const).map((axis) => {
+            const extent =
+              axis === "x" || axis === "width" ? page.widthPt : page.heightPt;
+            const position = axis === "x" || axis === "y";
+            const limit =
+              axis === "x"
+                ? 1 - field.width
+                : axis === "y"
+                  ? 1 - field.height
+                  : axis === "width"
+                    ? 1 - field.x
+                    : 1 - field.y;
+            const points = Math.round(field[axis] * extent * 100) / 100;
+            const label = {
+              x: "Left",
+              y: "Top",
+              width: "Width",
+              height: "Height",
+            }[axis];
+            return (
+              <label key={axis} className="min-w-0 text-xs font-semibold">
+                {label} (pt)
+                <input
+                  aria-label={label + " (pt)"}
+                  className="field-input mt-1"
+                  type="number"
+                  min={position ? 0 : 1}
+                  step="0.1"
+                  max={Math.round(limit * extent * 100) / 100}
+                  key={points}
+                  defaultValue={points}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  onBlur={(e) => {
+                    const next =
+                      e.target.value.trim() === ""
+                        ? points
+                        : Number(e.target.value);
+                    if (next === points) {
+                      e.target.value = String(points);
+                      return;
+                    }
+                    const rect = setGeometryPoint(field, axis, next, page);
+                    e.target.value = String(
+                      Math.round(rect[axis] * extent * 100) / 100,
+                    );
+                    if (Math.abs(rect[axis] - field[axis]) < 0.000001) return;
                     onChange({
-                      [axis]: size,
-                      ...(field.prefillKey
+                      ...rect,
+                      ...(!position && field.prefillKey
                         ? { textStyle: { ...style, autoSize: false } }
                         : {}),
                     });
-                }}
-              />
-            </label>
-          );
-        })}
+                  }}
+                />
+              </label>
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-(--secondary)">
+          Measured from the top-left of the page.
+        </p>
       </div>
     </div>
   );

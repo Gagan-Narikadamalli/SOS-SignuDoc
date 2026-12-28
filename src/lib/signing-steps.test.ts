@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { getMaxSignersPerEnvelope } from "./signer-limit.ts";
 import {
+  changeSigningStepBoundary,
   describeSigningOrderCount,
   firstStepSigners,
   hasSharedSigningStep,
@@ -234,4 +235,20 @@ test("a signing order counts approvers apart from signers", () => {
     ]),
     "2 signers · 1 approver",
   );
+});
+
+test("joining and splitting a recipient preserves other parallel groups", () => {
+  assert.deepEqual(
+    changeSigningStepBoundary([1, 2, 2, 3], 1, true),
+    [1, 1, 1, 2],
+  );
+  assert.deepEqual(
+    changeSigningStepBoundary([1, 1, 1, 2], 2, false),
+    [1, 1, 2, 3],
+  );
+  assert.deepEqual(
+    changeSigningStepBoundary([1, 1, 2, 2, 3, 3], 2, true),
+    [1, 1, 1, 1, 2, 2],
+  );
+  assert.deepEqual(changeSigningStepBoundary([1, 2], 0, true), [1, 2]);
 });
