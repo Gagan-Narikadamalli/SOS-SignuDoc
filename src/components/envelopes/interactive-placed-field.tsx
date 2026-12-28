@@ -46,6 +46,7 @@ type InteractivePlacedFieldProps = {
   pageWidth: number;
   coordinateScale: number;
   field: {
+    id?: string;
     textStyle?: FieldTextStyle;
     prefillKey?: string;
     prefillValue?: string;
@@ -57,6 +58,7 @@ type InteractivePlacedFieldProps = {
     y: number;
   };
   isSelected: boolean;
+  guided?: boolean;
   label: string;
   onInteractionChange?: (isActive: boolean) => void;
   onMove: (deltaX: number, deltaY: number) => void;
@@ -87,6 +89,7 @@ export function InteractivePlacedField({
   coordinateScale,
   field,
   isSelected,
+  guided = false,
   label,
   onInteractionChange,
   onMove,
@@ -238,6 +241,7 @@ export function InteractivePlacedField({
       onPointerUp={endGesture}
       role="button"
       data-placed-field="true"
+      data-guide-field={field.id}
       style={{
         ...(field.prefillKey
           ? { borderWidth: 1, padding: 0, borderRadius: 2, boxShadow: "none" }
@@ -252,9 +256,9 @@ export function InteractivePlacedField({
       }}
       tabIndex={0}
     >
-      {typing && isSelected && onValue ? (
+      {(typing || guided) && isSelected && onValue ? (
         <textarea
-          autoFocus
+          autoFocus={!guided}
           aria-label={"Edit " + field.prefillKey}
           className="size-full resize-none bg-white px-[2px] text-black outline-none"
           style={fontCss(field.textStyle ?? initialStyle("text"), pageWidth)}

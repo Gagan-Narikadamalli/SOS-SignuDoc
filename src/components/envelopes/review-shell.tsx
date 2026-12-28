@@ -276,6 +276,8 @@ export function ReviewShell({
     title: record.title,
   };
   const disabledReason = record.disabledReason ?? null;
+  const missingSenderCount =
+    record.senderVariables?.filter((v) => !v.value.trim()).length ?? 0;
   const firstSigner = activeRecord.signers[0];
   const stepOf = (signer: ReviewSigner) => signer.step ?? signer.order;
   const firstStep = firstSigner ? stepOf(firstSigner) : 1;
@@ -579,13 +581,17 @@ export function ReviewShell({
         ) : null}
         {disabledReason ? (
           <div className="notice notice-danger mt-5" role="alert">
-            <p>{disabledReason}</p>
+            <p>
+              {missingSenderCount
+                ? `Complete ${missingSenderCount} required field${missingSenderCount === 1 ? "" : "s"} before sending.`
+                : disabledReason}
+            </p>
             <div className="mt-2 flex gap-2">
               <ShellButton
-                href={`/envelopes/${envelopeId}/prepare`}
+                href={`/envelopes/${envelopeId}/prepare${missingSenderCount ? "?complete=1" : ""}`}
                 variant="secondary"
               >
-                Edit fields
+                {missingSenderCount ? "Complete fields" : "Edit fields"}
               </ShellButton>
               <ShellButton
                 href={`/envelopes/${envelopeId}/signers`}

@@ -13,6 +13,8 @@ import {
   type PdfDocumentProxy,
 } from "@/components/envelopes/pdf-page-canvas";
 import { PageRail, type Paper } from "@/components/envelopes/page-rail";
+import { FieldGuide, FieldGuideMarker } from "@/components/shared/field-guide";
+import { pendingSenderFields, nextPendingField } from "@/lib/guided-fields";
 import { SenderFieldList } from "@/components/envelopes/sender-field-list";
 import { DocumentAssistant } from "@/components/envelopes/document-assistant";
 import { BoxText, initialStyle } from "@/components/envelopes/field-appearance";
@@ -168,6 +170,11 @@ export function UseTemplateShell({
   const pageFields = fields.filter((f) => f.page === active);
   const signerFields = numberedFields(fields.filter((f) => !f.prefillKey));
   const selectedField = fields.find((f) => f.id === selected);
+  const pending = pendingSenderFields(fields);
+  function guideNext(backward = false) {
+    const field = nextPendingField(pending, selectedField, backward);
+    if (field) edit(field);
+  }
   function go(n: number) {
     setActive(n);
     setSelected(undefined);
@@ -193,11 +200,13 @@ export function UseTemplateShell({
   }
   function edit(f: FieldPlacement) {
     jump(f);
-    const input = Array.from(
-      formLeft.current?.querySelectorAll("textarea") ?? [],
-    ).find((el) => el.dataset.senderKey === senderVariableKey(f.prefillKey!));
-    input?.focus({ preventScroll: true });
-    input?.scrollIntoView({ block: "nearest" });
+    requestAnimationFrame(() => {
+      const input = Array.from(
+        formLeft.current?.querySelectorAll("textarea") ?? [],
+      ).find((el) => el.dataset.senderKey === senderVariableKey(f.prefillKey!));
+      input?.focus({ preventScroll: true });
+      input?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   const titleError =
@@ -355,6 +364,16 @@ export function UseTemplateShell({
               Redo
             </button>
           </div>
+          {variables.length > 0 && (
+            <FieldGuide
+              remaining={pending.length}
+              page={active}
+              total={template.pageCount}
+              label={selectedField?.prefillKey}
+              onNext={() => guideNext()}
+              onPrevious={() => guideNext(true)}
+            />
+          )}
           <SenderFieldList
             fields={fields}
             disabled={isSubmitting}
@@ -555,6 +574,9 @@ export function UseTemplateShell({
                     </button>
                   );
                 })
+              )}
+              {!final && selectedField?.prefillKey && (
+                <FieldGuideMarker field={selectedField} />
               )}
             </div>
           </div>

@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  FieldGuide,
+  FieldGuideMarker,
+  useGuidedFieldFocus,
+  type GuideTarget,
+} from "@/components/shared/field-guide";
+import { pendingSignerFields, nextPendingField } from "@/lib/guided-fields";
 import { DownloadIcon } from "lucide-react";
 import Image from "next/image";
 import {
@@ -839,6 +846,29 @@ export function SigningLiveShell({
           ((requiredFieldCount - remainingFields) / requiredFieldCount) * 100,
         );
   const isDocumentReady = pdfRenderState === "ready";
+  const [guideTarget, setGuideTarget] = useState<GuideTarget | null>(null);
+  const pendingSigning = pendingSignerFields(
+    record.currentSignerFields,
+    (field) =>
+      (field.required &&
+        !isFieldComplete(field, record.currentSignerFields, enteredValues)) ||
+      isInvalidEntry(field),
+  );
+  const guidePosition = record.currentSignerFields.find(
+    (f) => f.id === guideTarget?.id,
+  );
+  const guidedSigning =
+    guidePosition?.page === activePage ? guidePosition : undefined;
+  useGuidedFieldFocus(guideTarget, isDocumentReady && Boolean(guidedSigning));
+  function guideSigning(backward = false) {
+    const field = nextPendingField(pendingSigning, guidePosition, backward);
+    if (!field) return;
+    setActivePage(field.page);
+    setGuideTarget((previous) => ({
+      id: field.id,
+      request: (previous?.request ?? 0) + 1,
+    }));
+  }
 
   useEffect(() => {
     latestTextValuesRef.current = textValues;
@@ -1362,6 +1392,19 @@ export function SigningLiveShell({
               </div>
             </div>
 
+            {!isApprover && (
+              <FieldGuide
+                remaining={pendingSigning.length}
+                page={activePage}
+                total={record.pageCount}
+                label={
+                  guidedSigning ? getSummaryLabel(guidedSigning) : undefined
+                }
+                startLabel={guideTarget ? "Next field" : "Start signing"}
+                onNext={() => guideSigning()}
+                onPrevious={() => guideSigning(true)}
+              />
+            )}
             <div className="panel overflow-hidden rounded-[1.25rem]">
               <div
                 className={`relative overflow-auto p-3 sm:p-6 ${
@@ -1471,6 +1514,9 @@ export function SigningLiveShell({
                             />
                           ))
                         : null}
+                      {isDocumentReady && guidedSigning && (
+                        <FieldGuideMarker field={guidedSigning} />
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1985,6 +2031,7 @@ function CurrentSignerField({
             : "bg-[rgb(var(--accent-rgb)/0.07)] hover:bg-[rgb(var(--accent-rgb)/0.16)]"
         }`}
         data-signing-field="true"
+        data-guide-field={field.id}
         onClick={onSignatureClick}
         style={frame}
         type="button"
@@ -2038,6 +2085,7 @@ function CurrentSignerField({
           className="absolute z-2 overflow-hidden"
           style={frame}
           data-signing-field="true"
+          data-guide-field={field.id}
         >
           <BoxText text={value} style={field.textStyle} pageWidth={pageWidth} />
         </div>
@@ -2047,6 +2095,7 @@ function CurrentSignerField({
       <div
         className="field-box absolute z-2 overflow-hidden rounded-[0.375rem] border border-(--border-strong) bg-white/92 text-(--fg)"
         data-signing-field="true"
+        data-guide-field={field.id}
         style={frame}
       >
         <FittedFieldText
@@ -2068,6 +2117,7 @@ function CurrentSignerField({
             : "border-(--accent) bg-[rgb(var(--accent-rgb)/0.07)]"
         }`}
         data-signing-field="true"
+        data-guide-field={field.id}
         style={frame}
         title={tooLongMessage ?? undefined}
       >
@@ -2097,6 +2147,7 @@ function CurrentSignerField({
             : "border-(--accent) bg-[rgb(var(--accent-rgb)/0.07)]"
         }`}
         data-signing-field="true"
+        data-guide-field={field.id}
         style={frame}
         title={tooLongMessage ?? (isInvalid ? NUMBER_ENTRY_MESSAGE : undefined)}
       >
@@ -2124,6 +2175,7 @@ function CurrentSignerField({
       <div
         className="absolute z-2 overflow-hidden rounded-[0.375rem] border-2 border-(--accent) bg-[rgb(var(--accent-rgb)/0.07)] focus-within:bg-white"
         data-signing-field="true"
+        data-guide-field={field.id}
         style={frame}
       >
         <select
@@ -2163,6 +2215,7 @@ function CurrentSignerField({
             : "bg-white hover:bg-[rgb(var(--accent-rgb)/0.10)]"
         }`}
         data-signing-field="true"
+        data-guide-field={field.id}
         // An answer that is needed can be changed but not taken back; one
         // that is optional can be cleared by choosing it again.
         onClick={() => onCheckboxChange(field.required ? true : !checkboxValue)}
@@ -2203,6 +2256,7 @@ function CurrentSignerField({
           : "bg-white hover:bg-[rgb(var(--accent-rgb)/0.10)]"
       }`}
       data-signing-field="true"
+      data-guide-field={field.id}
       onClick={() => onCheckboxChange(!checkboxValue)}
       style={frame}
       title={groupRule ?? undefined}

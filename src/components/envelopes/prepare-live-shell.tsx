@@ -112,6 +112,13 @@ import {
 } from "@/lib/utils/pdf-coords";
 import { InteractivePlacedField } from "./interactive-placed-field";
 import { PageRail } from "./page-rail";
+import {
+  FieldGuide,
+  FieldGuideMarker,
+  useGuidedFieldFocus,
+  type GuideTarget,
+} from "@/components/shared/field-guide";
+import { pendingSenderFields, nextPendingField } from "@/lib/guided-fields";
 import { SenderFieldList } from "./sender-field-list";
 import { DocumentAssistant } from "./document-assistant";
 import { isNamedSenderVariable } from "@/lib/document-assistant";
@@ -776,6 +783,31 @@ function PrepareLiveShellContent({
     dragging: false,
   });
   const { fields } = history;
+  const [guideTarget, setGuideTarget] = useState<GuideTarget | null>(null);
+  const pendingSender = pendingSenderFields(fields);
+  const reviewGuideOpened = useRef(false);
+  useEffect(() => {
+    if (
+      isTemplate ||
+      reviewGuideOpened.current ||
+      !new URLSearchParams(window.location.search).has("complete")
+    )
+      return;
+    const target = pendingSenderFields(record.fields)[0];
+    if (!target?.id) return;
+    const frame = requestAnimationFrame(() => {
+      reviewGuideOpened.current = true;
+      setActivePage(target.page);
+      selectField(target.id!);
+      setSelectedSignerId(target.signerId);
+      setGuideTarget({ id: target.id!, request: 1 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isTemplate, record.fields]);
+  useGuidedFieldFocus(
+    guideTarget,
+    !preview && guideTarget?.id === selectedFieldId,
+  );
   const [more, setMore] = useState<string[]>([]);
 
   const [snap, setSnap] = useState(false);
@@ -977,6 +1009,22 @@ function PrepareLiveShellContent({
     fields.find(
       (field) => field.id === selectedFieldId && field.page === activePage,
     ) ?? null;
+  function guideSender(backward = false, first = false) {
+    const target = nextPendingField(
+      pendingSender,
+      first ? undefined : (selectedField ?? undefined),
+      backward,
+    );
+    if (!target?.id) return;
+    setPreview(false);
+    jumpToField(target);
+    setGuideTarget((previous) => ({
+      id: target.id!,
+      request: (previous?.request ?? 0) + 1,
+    }));
+  }
+  const guidedSender =
+    !preview && selectedField?.id === guideTarget?.id ? selectedField : null;
   const selectedSigner =
     signers.find((signer) => signer.id === selectedSignerId) ?? signers[0];
   const missingSignatureSigner = signers.find(
@@ -1467,6 +1515,10 @@ function PrepareLiveShellContent({
       await saveTemplateNow();
       return;
     }
+    if (pendingSender.length) {
+      guideSender(false, true);
+      return;
+    }
     if (!canContinue || isContinuing) {
       return;
     }
@@ -1603,7 +1655,11 @@ function PrepareLiveShellContent({
       backLabel={
         preview ? "Edit fields" : template ? "Settings & roles" : "Save & close"
       }
-      nextDisabled={template ? Boolean(preview && choiceProblem) : !canContinue}
+      nextDisabled={
+        template
+          ? Boolean(preview && choiceProblem)
+          : !canContinue && !pendingSender.length
+      }
       nextLabel={
         template
           ? preview
@@ -1897,6 +1953,16 @@ function PrepareLiveShellContent({
                 Show field guides
               </label>
             </div>
+          )}
+          {!isTemplate && !preview && fields.some((f) => f.prefillKey) && (
+            <FieldGuide
+              remaining={pendingSender.length}
+              page={activePage}
+              total={pageCount}
+              label={guidedSender?.prefillKey}
+              onNext={() => guideSender()}
+              onPrevious={() => guideSender(true)}
+            />
           )}
           <div className="panel rounded-xl px-3 py-2">
             <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center">
@@ -2345,6 +2411,7 @@ function PrepareLiveShellContent({
                             coordinateScale={1}
                             field={field}
                             isSelected={selectedField?.id === field.id}
+                            guided={guidedSender?.id === field.id}
                             key={field.id}
                             label={
                               field.prefillKey
@@ -2451,6 +2518,7 @@ function PrepareLiveShellContent({
                       })
                     )}
 
+                    {guidedSender && <FieldGuideMarker field={guidedSender} />}
                     {armedTool ? (
                       <div className="pointer-events-none absolute inset-x-4 bottom-4 z-11 rounded-2xl bg-white/95 px-4 py-3 shadow-(--shadow-lift) ring-1 ring-[rgb(var(--accent-rgb)/0.18)] sm:inset-x-6 sm:bottom-6">
                         <p className="text-[0.8125rem] font-bold text-(--accent-ink)">
