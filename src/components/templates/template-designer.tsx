@@ -29,6 +29,10 @@ import { type PrepareEnvelopeData } from "@/lib/envelopes";
 import { type getTemplateDesign } from "@/lib/templates";
 import { MAX_UPLOAD_SIZE_BYTES, MAX_PDF_PAGES } from "@/lib/types/domain";
 import {
+  MAX_TEMPLATE_PACKAGE_LENGTH,
+  parseTemplatePackage,
+} from "@/lib/template-package";
+import {
   createDraftFromDirectUpload,
   createDraftFromForm,
 } from "@/lib/upload-document";
@@ -83,6 +87,7 @@ export function TemplateDesigner({
   const router = useRouter();
   const [name, setName] = useState(existing?.name ?? "");
   const [file, setFile] = useState<File | null>(null);
+  const [packageText, setPackageText] = useState("");
   const [roles, setRoles] = useState<TemplateRole[]>(
     existing?.roles ?? [{ id: "role-1", name: "Employee", kind: "signer" }],
   );
@@ -265,6 +270,43 @@ export function TemplateDesigner({
     setRemoving(undefined);
     setRoles(sequence(next));
     setError("");
+  }
+  async function importPackage(source: string) {
+    if (existing || loading) return;
+    if (
+      (file || workingFields.length) &&
+      !confirm("Replace this unsaved template with the imported package?")
+    )
+      return;
+    setError("");
+    setLoading(true);
+    try {
+      const parsed = parseTemplatePackage(source, maxRoles);
+      const pages = await measurePdf(parsed.file);
+      if (pages.length !== parsed.pages)
+        throw new Error(
+          "The PDF page count does not match the template package.",
+        );
+      setName(parsed.name);
+      setFile(parsed.file);
+      setOriginal(parsed.file);
+      setRoles(sequence(parsed.roles));
+      setWorkingFields(parsed.fields);
+      setDocumentSource("");
+      setTextPages(undefined);
+      setPackageText("");
+      setInitialPreview(false);
+      setRecord(undefined);
+      setEditing(true);
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Unable to import the template package.",
+      );
+    } finally {
+      setLoading(false);
+    }
   }
   const [initialPreview, setInitialPreview] = useState(preview);
   const pdfUrl = record?.pdfUrl;
@@ -658,6 +700,60 @@ export function TemplateDesigner({
               </span>
             </button>
           </div>
+        )}
+        {!existing && (
+          <details className="rounded-xl border border-(--border) p-4">
+            <summary className="cursor-pointer text-sm font-semibold">
+              Import prepared template
+            </summary>
+            <div className="mt-4 space-y-3">
+              <p className="text-sm text-(--secondary)">
+                Open a template package with its PDF, field positions and
+                recipient roles. Review the fields before saving.
+              </p>
+              <label className="block text-sm font-semibold">
+                Template package file
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="field-input mt-2"
+                  onChange={async (event) => {
+                    const selected = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
+                    if (!selected) return;
+                    if (selected.size > MAX_TEMPLATE_PACKAGE_LENGTH) {
+                      setError("The template package is too large.");
+                      return;
+                    }
+                    try {
+                      await importPackage(await selected.text());
+                    } catch {
+                      setError("Unable to read this template package.");
+                    }
+                  }}
+                />
+              </label>
+              <label className="block text-sm font-semibold">
+                Or paste template package
+                <textarea
+                  className="field-input mt-2 resize-y"
+                  rows={3}
+                  value={packageText}
+                  aria-label="Paste template package"
+                  maxLength={MAX_TEMPLATE_PACKAGE_LENGTH}
+                  onChange={(event) => setPackageText(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={!packageText.trim() || loading}
+                onClick={() => void importPackage(packageText)}
+              >
+                Import and review fields
+              </button>
+            </div>
+          </details>
         )}
         {(file || existing) && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-(--page) p-3">
