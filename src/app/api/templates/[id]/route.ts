@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 
 import { requireVerifiedSenderSession } from "@/lib/auth/route-session";
-import { getDb } from "@/lib/db/connection";
+import { changeLibrary, LibraryError } from "@/lib/document-library";
 import { logRouteError } from "@/lib/security/logging";
 import { getClientIpAddress, getRequestPathname } from "@/lib/security/request";
 import { z } from "zod";
 import {
-  deleteTemplate,
   duplicateTemplate,
   saveTemplateDesign,
   readTemplatePdf,
@@ -30,14 +29,18 @@ export async function DELETE(request: Request, context: TemplateRouteContext) {
   const { id } = await context.params;
 
   try {
-    await deleteTemplate(session.user.id, id, { database: getDb() });
+    await changeLibrary(session.user.id, {
+      action: "trash",
+      kind: "template",
+      ids: [id],
+    });
 
     return NextResponse.json({ deletedTemplateId: id }, { status: 200 });
   } catch (error) {
-    if (error instanceof TemplateError) {
+    if (error instanceof LibraryError) {
       return NextResponse.json(
         { error: error.message },
-        { status: error.statusCode },
+        { status: error.status },
       );
     }
 

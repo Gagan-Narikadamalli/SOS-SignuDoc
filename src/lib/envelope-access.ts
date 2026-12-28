@@ -72,7 +72,7 @@ export async function resolveEnvelopeViewerAccess(
         ${sharesTeamCondition("$2", "e")} AS "sharesTeam"
       FROM envelopes e
       JOIN public."user" owner ON owner.id = e.user_id
-      WHERE e.id = $1
+      WHERE e.id = $1 AND e.library_state <> 'trash'
     `,
     [envelopeId, viewerUserId],
   );

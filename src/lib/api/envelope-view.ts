@@ -240,7 +240,7 @@ export async function getApiEnvelope(
 ): Promise<ApiEnvelope | null> {
   const row = await queryOne<EnvelopeRow>(
     database,
-    `SELECT ${ENVELOPE_COLUMNS} FROM envelopes e WHERE e.id = $1 AND e.user_id = $2`,
+    `SELECT ${ENVELOPE_COLUMNS} FROM envelopes e WHERE e.id = $1 AND e.user_id = $2 AND e.library_state <> 'trash'`,
     [envelopeId, userId],
   );
 
@@ -384,7 +384,7 @@ export async function listApiEnvelopes(
   database: DbExecutor = getDb(),
 ): Promise<{ data: ApiEnvelope[]; nextCursor: string | null } | null> {
   const values: unknown[] = [userId];
-  const clauses = ["e.user_id = $1"];
+  const clauses = ["e.user_id = $1", "e.library_state <> 'trash'"];
 
   if (query.status) {
     values.push(query.status);
@@ -451,7 +451,7 @@ export async function listApiEnvelopeEvents(
 ) {
   const owner = await queryOne<{ id: string }>(
     database,
-    `SELECT id FROM envelopes WHERE id = $1 AND user_id = $2`,
+    `SELECT id FROM envelopes WHERE id = $1 AND user_id = $2 AND library_state <> 'trash'`,
     [envelopeId, userId],
   );
 

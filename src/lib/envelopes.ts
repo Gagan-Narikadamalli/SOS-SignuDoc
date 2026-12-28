@@ -1,3 +1,4 @@
+import type { LibraryMeta } from "./library-types.ts";
 import { draftRoleEmail, isDraftRoleEmail } from "./envelope-workflow.ts";
 import { senderVariables, senderVariableProblem } from "./sender-variables.ts";
 import { randomUUID } from "node:crypto";
@@ -255,6 +256,11 @@ type VoidEnvelopeOptions = {
 };
 
 type EnvelopeRow = {
+  libraryState?: LibraryMeta["libraryState"];
+  favorite?: boolean;
+  folderId?: string | null;
+  description?: string;
+  location?: string;
   completedAt: number | null;
   createdAt: number;
   declinedAt: number | null;
@@ -379,7 +385,7 @@ type PersistedFieldRecord = FieldRecord & {
   signerId: string;
 };
 
-export type DashboardEnvelopeListItem = {
+export type DashboardEnvelopeListItem = LibraryMeta & {
   contextLine: string;
   createdAtLabel: string;
   /** Out for signature and past its deadline. */
@@ -1288,7 +1294,7 @@ async function getEnvelopeByIdForUser(
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM envelopes
-      WHERE id = $1 AND user_id = $2
+      WHERE id = $1 AND user_id = $2 AND library_state <> 'trash'
       ${lock ? "FOR NO KEY UPDATE" : ""}
     `,
     [envelopeId, userId],
@@ -2127,7 +2133,7 @@ export async function getPersonalDocumentSummary(
       count(*) FILTER (WHERE status = 'sent' AND (expires_at IS NULL OR expires_at > $2)) AS awaiting,
       count(*) FILTER (WHERE status = 'completed') AS completed,
       count(*) FILTER (WHERE status = 'sent' AND expires_at > $2 AND expires_at <= $2::bigint + 604800) AS expiring
-      FROM envelopes WHERE user_id = $1`,
+      FROM envelopes WHERE user_id = $1 AND library_state = 'active'`,
     [userId, now],
   );
   if (!counts) throw new Error("Document counts unavailable.");
@@ -2201,6 +2207,36 @@ async function listEnvelopes(
   const values: unknown[] = [viewerUserId];
   const clauses = [envelopeListScopeClause(scope)];
   let nextParamIndex = values.length + 1;
+  const library = parsedFilters.library;
+  // Archive and Trash are private owner views. Other users retain access to
+  // active signing and completed PDFs through their normal authorized links.
+  if (library !== "active") clauses.push("user_id = $1");
+  clauses.push(
+    library === "trash"
+      ? "library_state = 'trash'"
+      : library === "archive"
+        ? "library_state = 'archive'"
+        : library === "active" && scope !== "mine"
+          ? "(library_state = 'active' OR (library_state = 'archive' AND user_id <> $1))"
+          : "library_state = 'active'",
+  );
+  if (library === "favorites") clauses.push("favorite");
+  if (parsedFilters.folder) {
+    clauses.push("user_id = $1");
+    if (parsedFilters.folder === "unfiled") clauses.push("folder_id IS NULL");
+    else {
+      clauses.push(`folder_id = $${nextParamIndex++}`);
+      values.push(parsedFilters.folder);
+    }
+  }
+  if (parsedFilters.createdFrom !== undefined) {
+    clauses.push(`created_at >= $${nextParamIndex++}`);
+    values.push(parsedFilters.createdFrom);
+  }
+  if (parsedFilters.createdTo !== undefined) {
+    clauses.push(`created_at < $${nextParamIndex++}`);
+    values.push(parsedFilters.createdTo);
+  }
 
   if (parsedFilters.status) {
     clauses.push(`status = $${String(nextParamIndex)}`);
@@ -2227,6 +2263,9 @@ async function listEnvelopes(
     clauses.push(
       `(
         lower(title) LIKE ${searchPlaceholder} ESCAPE '\\'
+        OR (user_id=$1 AND lower(library_description) LIKE ${searchPlaceholder} ESCAPE '\\')
+        OR (user_id=$1 AND lower(library_location) LIKE ${searchPlaceholder} ESCAPE '\\')
+        OR EXISTS (SELECT 1 FROM library_folders lf WHERE lf.id=envelopes.folder_id AND lf.user_id=$1 AND lower(lf.name) LIKE ${searchPlaceholder} ESCAPE '\\')
         OR EXISTS (
           SELECT 1
           FROM signers
@@ -2270,6 +2309,7 @@ async function listEnvelopes(
     database,
     `
       SELECT
+        library_state AS "libraryState", favorite, folder_id AS "folderId", library_description AS description, library_location AS location,
         id,
         user_id AS "userId",
         title,
@@ -2317,7 +2357,8 @@ async function listEnvelopes(
       )
     : null;
 
-  const items = envelopes.map((envelope) => {
+  const items = envelopes.map((envelope, index) => {
+    const row = rows[index]!;
     const signers = signersByEnvelope.get(envelope.id) ?? [];
     const fields = fieldsByEnvelope.get(envelope.id) ?? [];
     const sender = sendersById?.get(envelope.userId);
@@ -2333,6 +2374,14 @@ async function listEnvelopes(
               : "Unknown sender",
           }
         : {}),
+      canManage: envelope.userId === viewerUserId,
+      libraryState: row.libraryState,
+      favorite: envelope.userId === viewerUserId && row.favorite,
+      folderId: envelope.userId === viewerUserId ? row.folderId : undefined,
+      description:
+        envelope.userId === viewerUserId ? row.description : undefined,
+      location: envelope.userId === viewerUserId ? row.location : undefined,
+      updatedAtLabel: formatShortDate(envelope.updatedAt),
       contextLine: buildDashboardContextLine(envelope, signers, fields),
       createdAtLabel: formatShortDate(envelope.createdAt),
       expired: isEnvelopeExpired(envelope, now),
@@ -2940,7 +2989,7 @@ async function lockDraftEnvelope(
   const locked = await tx.query(
     `
       SELECT id FROM envelopes
-      WHERE id = $1 AND user_id = $2 AND status = 'draft'
+      WHERE id = $1 AND user_id = $2 AND status = 'draft' AND library_state <> 'trash'
       FOR NO KEY UPDATE
     `,
     [envelopeId, userId],

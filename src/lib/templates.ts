@@ -1,3 +1,4 @@
+import type { LibraryMeta, LibraryView } from "./library-types.ts";
 import { draftRoleEmail } from "./envelope-workflow.ts";
 import {
   senderVariableKey,
@@ -97,6 +98,9 @@ async function assertRoomForTemplate(
 }
 
 type TemplateRow = {
+  libraryState?: LibraryMeta["libraryState"];
+  favorite?: boolean;
+  folderId?: string | null;
   revision: number;
   createdAt: number;
   fields: unknown;
@@ -108,7 +112,7 @@ type TemplateRow = {
   sourcePdfKey: string;
 };
 
-export type TemplateListItem = {
+export type TemplateListItem = LibraryMeta & {
   createdAtLabel: string;
   fieldCountLabel: string;
   id: string;
@@ -208,7 +212,7 @@ async function getTemplateRow(
 ): Promise<TemplateRow | null> {
   return queryOne<TemplateRow>(
     database,
-    `SELECT ${TEMPLATE_COLUMNS} FROM templates WHERE id = $1 AND user_id = $2`,
+    `SELECT ${TEMPLATE_COLUMNS} FROM templates WHERE id = $1 AND user_id = $2 AND library_state <> 'trash'`,
     [templateId, userId],
   );
 }
@@ -216,19 +220,39 @@ async function getTemplateRow(
 export async function listTemplatesForUser(
   userId: string,
   database: DbExecutor = getDb(),
+  options?: { library: LibraryView; folder?: string },
 ): Promise<TemplateListItem[]> {
   const rows = await queryMany<TemplateRow>(
     database,
     `
-      SELECT ${TEMPLATE_COLUMNS}
+      SELECT ${TEMPLATE_COLUMNS}, library_state AS "libraryState", favorite, folder_id AS "folderId"
       FROM templates
       WHERE user_id = $1
+      AND library_state = $2
+      AND ($3::text IS NULL OR ($3 = 'unfiled' AND folder_id IS NULL) OR folder_id = $3)
+      AND ($4::boolean = false OR favorite)
       ORDER BY created_at DESC, id ASC
     `,
-    [userId],
+    [
+      userId,
+      options?.library === "archive" || options?.library === "trash"
+        ? options.library
+        : "active",
+      options?.folder || null,
+      options?.library === "favorites",
+    ],
   );
 
   return rows.map((row) => ({
+    ...(options
+      ? {
+          libraryState: row.libraryState,
+          favorite: row.favorite,
+          folderId: row.folderId,
+          canManage: true,
+          updatedAtLabel: dateFormatter.format(new Date(row.revision * 1000)),
+        }
+      : {}),
     createdAtLabel: dateFormatter.format(new Date(row.createdAt * 1000)),
     fieldCountLabel: countLabel(countFields(row.fields), "field"),
     id: row.id,
@@ -903,7 +927,7 @@ export async function getTemplateDesign(
 ) {
   const row = await queryOne<TemplateRow & { documentSource: string | null }>(
     database,
-    `SELECT ${TEMPLATE_COLUMNS}, document_source AS "documentSource" FROM templates WHERE id=$1 AND user_id=$2`,
+    `SELECT ${TEMPLATE_COLUMNS}, document_source AS "documentSource" FROM templates WHERE id=$1 AND user_id=$2 AND library_state <> 'trash'`,
     [id, userId],
   );
   if (!row) return null;
@@ -971,7 +995,7 @@ export async function saveTemplateDesign(
     checkPages(row.pageCount);
     const result = await database.query(
       `UPDATE templates SET name=$3,roles=$4::jsonb,fields=$5::jsonb,
-      updated_at=GREATEST(updated_at+1,$6) WHERE id=$1 AND user_id=$2 AND updated_at=$7`,
+      updated_at=GREATEST(updated_at+1,$6) WHERE id=$1 AND user_id=$2 AND updated_at=$7 AND library_state <> 'trash'`,
       [
         source.id,
         userId,
@@ -1010,7 +1034,7 @@ export async function saveTemplateDesign(
         `UPDATE templates SET name=$3, roles=$4::jsonb, fields=$5::jsonb,
         updated_at=GREATEST(updated_at+1,$6),source_pdf_key=$8,source_pdf_filename=$9,
         source_pdf_size_bytes=$10,page_count=$11,document_source=$12
-        WHERE id=$1 AND user_id=$2 AND updated_at=$7`,
+        WHERE id=$1 AND user_id=$2 AND updated_at=$7 AND library_state <> 'trash'`,
         [
           id,
           userId,
@@ -1065,7 +1089,7 @@ export async function duplicateTemplate(
   const input = saveTemplateSchema.parse({ name });
   const row = await queryOne<TemplateRow & { documentSource: string | null }>(
     database,
-    `SELECT ${TEMPLATE_COLUMNS}, document_source AS "documentSource" FROM templates WHERE id=$1 AND user_id=$2`,
+    `SELECT ${TEMPLATE_COLUMNS}, document_source AS "documentSource" FROM templates WHERE id=$1 AND user_id=$2 AND library_state <> 'trash'`,
     [id, userId],
   );
   if (!row) throw new TemplateError("Template not found.", 404);

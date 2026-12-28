@@ -1,4 +1,9 @@
 import {
+  LibraryMenuItems,
+  type LibraryManager,
+} from "@/components/library/library-controls";
+import type { LibraryView } from "@/lib/library-types";
+import {
   PlusIcon,
   SearchIcon,
   Grid2X2,
@@ -116,6 +121,10 @@ export function dashboardHref({
   sort = "newest",
   display = "list",
   page = 1,
+  library = "active",
+  folder = "",
+  dateFrom = "",
+  dateTo = "",
 }: {
   view?: DashboardView;
   search?: string;
@@ -123,6 +132,10 @@ export function dashboardHref({
   sort?: DashboardSort;
   display?: DashboardDisplay;
   page?: number;
+  library?: LibraryView;
+  folder?: string;
+  dateFrom?: string;
+  dateTo?: string;
 } = {}) {
   const params = new URLSearchParams();
   if (view !== "mine") params.set("view", view);
@@ -131,6 +144,10 @@ export function dashboardHref({
   if (sort !== "newest") params.set("sort", sort);
   if (display !== "list") params.set("display", display);
   if (page > 1) params.set("page", String(page));
+  if (library !== "active") params.set("library", library);
+  if (folder) params.set("folder", folder);
+  if (dateFrom) params.set("from", dateFrom);
+  if (dateTo) params.set("to", dateTo);
   return params.size ? "/dashboard?" + params : "/dashboard";
 }
 
@@ -161,6 +178,12 @@ type DashboardDocumentsHeaderProps = {
 };
 
 type DashboardDocumentsPanelProps = {
+  manager?: LibraryManager;
+  library?: LibraryView;
+  folder?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  onDatesChange?: (from: string, to: string) => void;
   envelopes: readonly DashboardEnvelopeListItem[];
   filteredEnvelopes: readonly DashboardEnvelopeListItem[];
   interactive?: boolean;
@@ -181,6 +204,7 @@ type DashboardDocumentsPanelProps = {
 };
 
 type EnvelopeGridProps = {
+  manager?: LibraryManager;
   envelopes: readonly DashboardEnvelopeListItem[];
   interactive: boolean;
   display: DashboardDisplay;
@@ -257,6 +281,12 @@ export function DashboardDocumentsHeader({
 }
 
 export function DashboardDocumentsPanel({
+  manager,
+  library = "active",
+  folder = "",
+  dateFrom = "",
+  dateTo = "",
+  onDatesChange,
   envelopes,
   filteredEnvelopes,
   interactive = true,
@@ -322,6 +352,12 @@ export function DashboardDocumentsPanel({
 
           {/* Search submits against the full document list, not only this page. */}
           <SearchForm interactive={interactive}>
+            {library !== "active" && (
+              <input type="hidden" name="library" value={library} />
+            )}
+            {folder && <input type="hidden" name="folder" value={folder} />}
+            {dateFrom && <input type="hidden" name="from" value={dateFrom} />}
+            {dateTo && <input type="hidden" name="to" value={dateTo} />}
             {selectedFilter !== "All" && (
               <input
                 type="hidden"
@@ -368,6 +404,32 @@ export function DashboardDocumentsPanel({
                 : `${filteredEnvelopes.length} ${filteredEnvelopes.length === 1 ? "document" : "documents"}${pagination?.newerHref || pagination?.olderHref ? " on this page" : ""}`}
             </p>
             <div className="flex flex-wrap items-center gap-2">
+              {onDatesChange && (
+                <>
+                  <label className="text-xs">
+                    From{" "}
+                    <input
+                      type="date"
+                      aria-label="Created from"
+                      className="field-input !min-h-9 w-auto text-xs"
+                      value={dateFrom}
+                      max={dateTo || undefined}
+                      onChange={(e) => onDatesChange(e.target.value, dateTo)}
+                    />
+                  </label>
+                  <label className="text-xs">
+                    To{" "}
+                    <input
+                      type="date"
+                      aria-label="Created to"
+                      className="field-input !min-h-9 w-auto text-xs"
+                      value={dateTo}
+                      min={dateFrom || undefined}
+                      onChange={(e) => onDatesChange(dateFrom, e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
               <select
                 aria-label="Sort documents"
                 className="field-input !min-h-9 w-auto text-xs"
@@ -417,6 +479,7 @@ export function DashboardDocumentsPanel({
       {filteredEnvelopes.length > 0 ? (
         <EnvelopeGrid
           envelopes={filteredEnvelopes}
+          manager={manager}
           interactive={interactive}
           display={display}
         />
@@ -424,7 +487,8 @@ export function DashboardDocumentsPanel({
         (hasSeededEnvelopes ||
           searchValue ||
           selectedFilter !== "All" ||
-          pagination?.newerHref) ? (
+          pagination?.newerHref ||
+          manager) ? (
         <NoResultsState interactive={interactive} onReset={onReset} />
       ) : null}
 
@@ -522,14 +586,22 @@ export function StatusPill({
   );
 }
 
-function EnvelopeGrid({ envelopes, interactive, display }: EnvelopeGridProps) {
+function EnvelopeGrid({
+  envelopes,
+  interactive,
+  display,
+  manager,
+}: EnvelopeGridProps) {
   const list = interactive && display === "list";
   return (
     <div className={list ? "panel overflow-hidden" : ""}>
       {list && (
         <div
           aria-hidden="true"
-          className="hidden grid-cols-[minmax(0,1fr)_156px_120px_44px] gap-4 border-b border-(--border) bg-(--surface) px-4 py-3 text-xs font-semibold text-(--secondary) md:grid"
+          className={cn(
+            "hidden grid-cols-[minmax(0,1fr)_156px_120px_44px] gap-4 border-b border-(--border) bg-(--surface) px-4 py-3 text-xs font-semibold text-(--secondary) md:grid",
+            manager && "pl-12",
+          )}
         >
           <span>Document</span>
           <span>Status</span>
@@ -549,15 +621,34 @@ function EnvelopeGrid({ envelopes, interactive, display }: EnvelopeGridProps) {
             className={cn(
               "relative min-w-0",
               list && "document-list-row transition-colors",
+              !!manager && list && "pl-8",
             )}
             key={envelope.id}
           >
+            {manager && envelope.canManage && (
+              <input
+                type="checkbox"
+                aria-label={"Select " + envelope.title}
+                className={cn(
+                  "absolute left-3 z-10 size-4",
+                  list ? "top-1/2 -translate-y-1/2" : "top-3",
+                )}
+                checked={manager.selected.includes(envelope.id)}
+                onChange={() => manager.toggle(envelope.id)}
+              />
+            )}
             <EnvelopeCard
               envelope={envelope}
               interactive={interactive}
               list={list}
             />
-            {interactive && <EnvelopeActions envelope={envelope} list={list} />}
+            {interactive && (
+              <EnvelopeActions
+                envelope={envelope}
+                list={list}
+                manager={manager}
+              />
+            )}
           </li>
         ))}
         {!interactive && (
@@ -573,9 +664,11 @@ function EnvelopeGrid({ envelopes, interactive, display }: EnvelopeGridProps) {
 function EnvelopeActions({
   envelope,
   list,
+  manager,
 }: {
   envelope: DashboardEnvelopeListItem;
   list: boolean;
+  manager?: LibraryManager;
 }) {
   return (
     <div
@@ -595,30 +688,40 @@ function EnvelopeActions({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuItem asChild>
-            <Link href={`/envelopes/${envelope.id}`}>
-              <FileText />
-              View details
-            </Link>
-          </DropdownMenuItem>
-          {envelope.status === "draft" && (
-            <DropdownMenuItem asChild>
-              <Link href={`/envelopes/${envelope.id}/prepare`}>
-                <Pencil />
-                Edit draft
-              </Link>
-            </DropdownMenuItem>
+          {envelope.libraryState !== "trash" && (
+            <>
+              <DropdownMenuItem asChild>
+                <Link href={`/envelopes/${envelope.id}`}>
+                  <FileText />
+                  View details
+                </Link>
+              </DropdownMenuItem>
+              {envelope.status === "draft" && (
+                <DropdownMenuItem asChild>
+                  <Link href={`/envelopes/${envelope.id}/prepare`}>
+                    <Pencil />
+                    Edit draft
+                  </Link>
+                </DropdownMenuItem>
+              )}
+              {envelope.status === "completed" && (
+                <DropdownMenuItem asChild>
+                  <a
+                    href={`/api/envelopes/${envelope.id}/download?type=signed`}
+                    download
+                  >
+                    <Download />
+                    Signed PDF
+                  </a>
+                </DropdownMenuItem>
+              )}
+            </>
           )}
-          {envelope.status === "completed" && (
-            <DropdownMenuItem asChild>
-              <a
-                href={`/api/envelopes/${envelope.id}/download?type=signed`}
-                download
-              >
-                <Download />
-                Signed PDF
-              </a>
-            </DropdownMenuItem>
+          {manager && (
+            <LibraryMenuItems
+              manager={manager}
+              item={{ ...envelope, name: envelope.title }}
+            />
           )}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -644,7 +747,7 @@ function EnvelopeCard({
           : "h-44 rounded-lg p-3",
       )}
     >
-      {interactive ? (
+      {interactive && envelope.libraryState !== "trash" ? (
         <DocumentThumbnail envelopeId={envelope.id} title={envelope.title} />
       ) : (
         <SampleDocumentPage seed={envelope.id} />
@@ -659,6 +762,7 @@ function EnvelopeCard({
         title={envelope.title}
         className="block truncate text-sm font-bold leading-snug text-(--fg)"
       >
+        {envelope.favorite ? "★ " : ""}
         {envelope.title}
       </span>
       {envelope.senderLabel && (
@@ -669,6 +773,7 @@ function EnvelopeCard({
       )}
       <span className="block truncate text-xs text-(--tertiary)">
         {envelope.contextLine}
+        {envelope.location ? " · " + envelope.location : ""}
       </span>
     </span>
   );
@@ -704,7 +809,7 @@ function EnvelopeCard({
   const className = list
     ? "grid min-w-0 grid-cols-1 items-center gap-2 py-3 pl-3 pr-14 md:grid-cols-[minmax(0,1fr)_156px_120px_44px] md:gap-4 md:px-4"
     : "group panel flex h-full min-w-0 flex-col gap-3 p-3 transition-shadow hover:shadow-(--shadow-lift)";
-  return interactive ? (
+  return interactive && envelope.libraryState !== "trash" ? (
     <Link className={className} href={`/envelopes/${envelope.id}`}>
       {content}
     </Link>

@@ -1,3 +1,9 @@
+import { listLibraryFolders } from "@/lib/document-library";
+import {
+  parseLibraryView,
+  parseFolder,
+  type LibraryFolder,
+} from "@/lib/library-types";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import {
   parseDashboardView,
@@ -37,6 +43,10 @@ export default async function DashboardPage({
   const database = getDb();
   const params = await searchParams;
   const requestedView = parseDashboardView(firstValue(params.view));
+  const library = parseLibraryView(firstValue(params.library));
+  const folder = parseFolder(firstValue(params.folder));
+  const dateFrom = validDate(firstValue(params.from));
+  const dateTo = validDate(firstValue(params.to));
   const search = firstValue(params.q).trim().slice(0, 160);
   const filter = parseDashboardFilter(firstValue(params.status));
   const sort = parseDashboardSort(firstValue(params.sort));
@@ -53,6 +63,7 @@ export default async function DashboardPage({
   // on a team, and every sent one for an administrator.
   let views: DashboardView[] = ["mine"];
   let view: DashboardView = "mine";
+  let folders: LibraryFolder[] = [];
 
   try {
     if (session) {
@@ -66,13 +77,21 @@ export default async function DashboardPage({
         ...(teams.length > 0 ? (["team"] as const) : []),
         ...(isAdmin ? (["all"] as const) : []),
       ];
-      view = views.includes(requestedView) ? requestedView : "mine";
+      view =
+        library === "active" && !folder && views.includes(requestedView)
+          ? requestedView
+          : "mine";
+      folders = await listLibraryFolders(session.user.id, database);
     }
 
     const filters = {
       limit: DASHBOARD_PAGE_SIZE,
       page,
       sort,
+      library,
+      ...(folder ? { folder } : {}),
+      ...(dateFrom ? { createdFrom: Date.parse(dateFrom) / 1000 } : {}),
+      ...(dateTo ? { createdTo: Date.parse(dateTo) / 1000 + 86400 } : {}),
       ...(filter === "Expired"
         ? { deadline: "expired" as const }
         : filter === "Expiring soon"
@@ -95,7 +114,14 @@ export default async function DashboardPage({
     // Nothing at all yet, as opposed to nothing that matches or nothing
     // on this page.
     initialState =
-      result.envelopes.length === 0 && !search && filter === "All" && page === 1
+      result.envelopes.length === 0 &&
+      !search &&
+      !folder &&
+      library === "active" &&
+      !dateFrom &&
+      !dateTo &&
+      filter === "All" &&
+      page === 1
         ? "empty"
         : "default";
   } catch {
@@ -105,7 +131,12 @@ export default async function DashboardPage({
   return (
     <DashboardShell
       // A new search or view starts the shell afresh, with its own search box.
-      key={`${view}:${search}:${filter}:${sort}:${display}:${page}`}
+      key={`${view}:${search}:${filter}:${sort}:${display}:${page}:${library}:${folder}:${dateFrom}:${dateTo}`}
+      library={library}
+      folders={folders}
+      folder={folder}
+      dateFrom={dateFrom}
+      dateTo={dateTo}
       envelopes={result?.envelopes}
       initialSearch={search}
       selectedFilter={filter}
@@ -122,6 +153,10 @@ export default async function DashboardPage({
                 filter,
                 sort,
                 display,
+                library,
+                folder,
+                dateFrom,
+                dateTo,
               })
             : undefined,
         olderHref: result?.hasMore
@@ -132,6 +167,10 @@ export default async function DashboardPage({
               filter,
               sort,
               display,
+              library,
+              folder,
+              dateFrom,
+              dateTo,
             })
           : undefined,
       }}
@@ -139,4 +178,10 @@ export default async function DashboardPage({
       views={views}
     />
   );
+}
+
+function validDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))
+    ? value
+    : "";
 }

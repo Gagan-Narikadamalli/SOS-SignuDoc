@@ -9,9 +9,14 @@ import {
   Pencil,
   Ellipsis,
   Send,
-  Trash2,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import {
+  LibraryControls,
+  LibraryMenuItems,
+  useLibraryManager,
+} from "@/components/library/library-controls";
+import type { LibraryView, LibraryFolder } from "@/lib/library-types";
 import { useState, useEffect, useRef } from "react";
 import { renderPdfThumbnail } from "@/lib/pdf-thumbnail";
 import { createSharedSerialQueue } from "@/lib/shared-serial-queue";
@@ -37,6 +42,10 @@ import type { TemplateListItem } from "@/lib/templates";
 
 type TemplatesShellProps = {
   initialState?: "error";
+  library?: LibraryView;
+  folder?: string;
+  folders?: LibraryFolder[];
+  initialSort?: string;
   initialSearch?: string;
   templates?: readonly TemplateListItem[];
 };
@@ -48,6 +57,10 @@ export function TemplatesShell({
   initialState,
   initialSearch = "",
   templates = [],
+  library = "active",
+  folder = "",
+  folders = [],
+  initialSort,
 }: TemplatesShellProps) {
   const router = useRouter();
   const [filter, setFilter] = useState(initialSearch);
@@ -55,7 +68,11 @@ export function TemplatesShell({
   const [copyError, setCopyError] = useState("");
   const [pendingCopy, setPendingCopy] = useState<TemplateListItem | null>(null);
   const [copyName, setCopyName] = useState("");
-  const [sort, setSort] = useState("recent");
+  const [sort, setSort] = useState(
+    initialSort === "name" || initialSort === "name-desc"
+      ? initialSort
+      : "recent",
+  );
   const shown = templates.filter((t) =>
     [t.name, ...t.roleNames].some((value) =>
       value.toLowerCase().includes(filter.trim().toLowerCase()),
@@ -98,44 +115,15 @@ export function TemplatesShell({
     }
   }
 
-  const [pendingDelete, setPendingDelete] = useState<TemplateListItem | null>(
-    null,
-  );
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
-
-  async function handleConfirmDelete() {
-    if (!pendingDelete || isDeleting) {
-      return;
-    }
-
-    setDeleteError(null);
-    setIsDeleting(true);
-
-    try {
-      const response = await fetch(`/api/templates/${pendingDelete.id}`, {
-        method: "DELETE",
-      });
-
-      // Already gone is as good as deleted.
-      if (!response.ok && response.status !== 404) {
-        const payload = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-
-        setDeleteError(payload?.error ?? "Unable to delete this template.");
-        return;
-      }
-
-      setPendingDelete(null);
-      router.refresh();
-    } catch {
-      setDeleteError("Unable to delete this template.");
-    } finally {
-      setIsDeleting(false);
-    }
+  const manager = useLibraryManager("template", folders, shown);
+  function navigate(next: LibraryView, nextFolder: string) {
+    const params = new URLSearchParams();
+    if (filter.trim()) params.set("q", filter.trim());
+    if (next !== "active") params.set("library", next);
+    if (nextFolder) params.set("folder", nextFolder);
+    if (sort !== "recent") params.set("sort", sort);
+    router.push("/templates" + (params.size ? "?" + params : ""));
   }
-
   if (initialState === "error") {
     return (
       <div className="space-y-5">
@@ -172,6 +160,12 @@ export function TemplatesShell({
         }
       />
 
+      <LibraryControls
+        manager={manager}
+        view={library}
+        folder={folder}
+        onNavigate={navigate}
+      />
       {templates.length > 0 && (
         <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <label className="relative min-w-0 basis-full flex-1 sm:basis-auto sm:max-w-md">
@@ -222,12 +216,18 @@ export function TemplatesShell({
             </span>
             <div className="space-y-2">
               <h2 className="text-2xl font-extrabold tracking-[-0.03em] text-(--fg)">
-                No templates yet
+                {library === "trash"
+                  ? "Trash is empty"
+                  : library === "archive"
+                    ? "No archived templates"
+                    : library === "favorites"
+                      ? "No favorite templates"
+                      : "No templates yet"}
               </h2>
               <p className="text-[0.9375rem] leading-6 text-(--secondary)">
-                Choose Create template to write a document or upload a PDF or
-                Word file and place fields. You can also save any prepared
-                document as a template.
+                {library === "active"
+                  ? "Create a template or choose another folder."
+                  : "Templates in this view will appear here."}
               </p>
             </div>
           </div>
@@ -245,25 +245,44 @@ export function TemplatesShell({
                 key={template.id}
               >
                 <div className="flex min-w-0 items-center gap-4">
-                  <Link
-                    className="group relative block h-[66px] w-12 shrink-0"
-                    title="Click to preview"
-                    aria-label={`Preview ${template.name}`}
-                    href={`/templates/${template.id}/edit?preview=1`}
-                  >
-                    <TemplateThumbnail id={template.id} />
-                    <span className="absolute inset-0 grid place-items-center rounded-md bg-white/70 text-sky-700 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
-                      <Eye className="size-6" />
+                  {template.canManage && (
+                    <input
+                      type="checkbox"
+                      aria-label={"Select " + template.name}
+                      checked={manager.selected.includes(template.id)}
+                      onChange={() => manager.toggle(template.id)}
+                    />
+                  )}
+                  {library === "trash" ? (
+                    <span className="h-[66px] w-12 shrink-0">
+                      <DocumentThumbnail title="" />
                     </span>
-                  </Link>
+                  ) : (
+                    <Link
+                      className="group relative block h-[66px] w-12 shrink-0"
+                      title="Click to preview"
+                      aria-label={`Preview ${template.name}`}
+                      href={`/templates/${template.id}/edit?preview=1`}
+                    >
+                      <TemplateThumbnail id={template.id} />
+                      <span className="absolute inset-0 grid place-items-center rounded-md bg-white/70 text-sky-700 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+                        <Eye className="size-6" />
+                      </span>
+                    </Link>
+                  )}
                   <div className="min-w-0 space-y-1.5">
                     <h2 className="break-words text-base font-semibold text-(--fg)">
-                      <Link
-                        href={`/templates/${template.id}/edit?preview=1`}
-                        className="hover:underline"
-                      >
-                        {template.name}
-                      </Link>
+                      {template.favorite ? "★ " : ""}
+                      {library === "trash" ? (
+                        template.name
+                      ) : (
+                        <Link
+                          href={`/templates/${template.id}/edit?preview=1`}
+                          className="hover:underline"
+                        >
+                          {template.name}
+                        </Link>
+                      )}
                     </h2>
                     <p className="text-xs leading-5 text-(--secondary)">
                       {template.pageCountLabel} · {template.fieldCountLabel} ·
@@ -285,18 +304,22 @@ export function TemplatesShell({
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <Link
-                    className="btn-quiet min-h-11 px-3"
-                    href={`/templates/${template.id}/edit`}
-                  >
-                    <Pencil className="size-4" /> Edit template
-                  </Link>
-                  <ShellButton
-                    className="min-h-11"
-                    href={`/templates/${template.id}/use`}
-                  >
-                    Use template
-                  </ShellButton>
+                  {library !== "trash" && (
+                    <>
+                      <Link
+                        className="btn-quiet min-h-11 px-3"
+                        href={`/templates/${template.id}/edit`}
+                      >
+                        <Pencil className="size-4" /> Edit template
+                      </Link>
+                      <ShellButton
+                        className="min-h-11"
+                        href={`/templates/${template.id}/use`}
+                      >
+                        Use template
+                      </ShellButton>
+                    </>
+                  )}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <button
@@ -308,33 +331,30 @@ export function TemplatesShell({
                       </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="min-w-48">
-                      <DropdownMenuItem asChild>
-                        <Link href={`/templates/${template.id}/edit?preview=1`}>
-                          <Eye /> Preview
-                        </Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={!!copying}
-                        onSelect={() => openCopy(template)}
-                        aria-label={`Create template copy of ${template.name}`}
-                      >
-                        <CopyPlus /> Copy template
-                      </DropdownMenuItem>
-                      <DropdownMenuItem asChild>
-                        <Link href={`/templates/${template.id}/send-many`}>
-                          <Send /> Send to many
-                        </Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onSelect={() => {
-                          setDeleteError(null);
-                          setPendingDelete(template);
-                        }}
-                        aria-label={`Delete the template ${template.name}`}
-                      >
-                        <Trash2 /> Delete template
-                      </DropdownMenuItem>
+                      {library !== "trash" && (
+                        <>
+                          <DropdownMenuItem asChild>
+                            <Link
+                              href={`/templates/${template.id}/edit?preview=1`}
+                            >
+                              <Eye /> Preview
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={!!copying}
+                            onSelect={() => openCopy(template)}
+                            aria-label={`Create template copy of ${template.name}`}
+                          >
+                            <CopyPlus /> Copy template
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild>
+                            <Link href={`/templates/${template.id}/send-many`}>
+                              <Send /> Send to many
+                            </Link>
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                      <LibraryMenuItems manager={manager} item={template} />
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
@@ -409,57 +429,6 @@ export function TemplatesShell({
           </DialogContent>
         </Dialog>
       )}
-
-      {pendingDelete ? (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !isDeleting) {
-              setPendingDelete(null);
-            }
-          }}
-        >
-          <DialogContent className="max-w-md sm:p-8" showCloseButton={false}>
-            <div className="space-y-4">
-              <DialogHeader className="space-y-3">
-                <DialogTitle>Delete this template?</DialogTitle>
-                <DialogDescription asChild>
-                  <div className="space-y-2 text-sm leading-6 text-(--secondary)">
-                    <p>
-                      &ldquo;{pendingDelete.name}&rdquo; will be removed for
-                      good.
-                    </p>
-                    <p>Documents you already made from it are not affected.</p>
-                  </div>
-                </DialogDescription>
-              </DialogHeader>
-
-              {deleteError ? (
-                <div className="notice notice-danger" role="alert">
-                  <p>{deleteError}</p>
-                </div>
-              ) : null}
-
-              <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
-                <ShellButton
-                  disabled={isDeleting}
-                  onClick={() => setPendingDelete(null)}
-                  variant="secondary"
-                >
-                  Cancel
-                </ShellButton>
-                <ShellButton
-                  loading={isDeleting}
-                  onClick={handleConfirmDelete}
-                  variant="danger"
-                >
-                  {isDeleting ? "Deleting..." : "Delete template"}
-                </ShellButton>
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
-      ) : null}
     </div>
   );
 }

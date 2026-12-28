@@ -1232,7 +1232,7 @@ export function EnvelopeDetailShell({
           confirmLabel="Delete draft"
           description={[
             "This draft has not been sent yet.",
-            "Deleting it will permanently remove the draft and its placed fields.",
+            "This draft and its fields will move to Trash. You can restore it from Documents.",
           ]}
           errorMessage={actionError}
           onCancel={() => setActiveModal(null)}

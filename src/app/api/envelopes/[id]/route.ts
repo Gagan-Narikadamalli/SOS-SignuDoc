@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireVerifiedSenderSession } from "@/lib/auth/route-session";
-import { getDb } from "@/lib/db/connection";
-import { deleteDraftEnvelope, EnvelopeMutationError } from "@/lib/envelopes";
+import { changeLibrary, LibraryError } from "@/lib/document-library";
 import { logRouteError } from "@/lib/security/logging";
 import { getClientIpAddress, getRequestPathname } from "@/lib/security/request";
 
@@ -23,22 +22,24 @@ export async function DELETE(request: Request, context: EnvelopeRouteContext) {
   const { id } = await context.params;
 
   try {
-    const envelope = await deleteDraftEnvelope(session.user.id, id, {
-      database: getDb(),
+    await changeLibrary(session.user.id, {
+      action: "trash",
+      kind: "document",
+      ids: [id],
     });
 
     return NextResponse.json(
       {
-        deletedEnvelopeId: envelope.id,
+        deletedEnvelopeId: id,
         redirectPath: "/dashboard",
       },
       { status: 200 },
     );
   } catch (error) {
-    if (error instanceof EnvelopeMutationError) {
+    if (error instanceof LibraryError) {
       return NextResponse.json(
         { error: error.message },
-        { status: error.statusCode },
+        { status: error.status },
       );
     }
 

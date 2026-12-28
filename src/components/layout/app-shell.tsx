@@ -23,6 +23,9 @@ import {
   Ban,
   CalendarX2,
   ClipboardList,
+  Star,
+  Archive,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -95,6 +98,9 @@ const statuses: Nav[] = [
   { href: "/dashboard?status=declined", label: "Declined", icon: XCircle },
   { href: "/dashboard?status=expired", label: "Expired", icon: CalendarX2 },
   { href: "/dashboard?status=voided", label: "Voided", icon: Ban },
+  { href: "/dashboard?library=favorites", label: "Favorites", icon: Star },
+  { href: "/dashboard?library=archive", label: "Archive", icon: Archive },
+  { href: "/dashboard?library=trash", label: "Trash", icon: Trash2 },
 ];
 const administration: Nav[] = [
   { href: "/settings#people", label: "Team and users", icon: Users },
@@ -142,6 +148,7 @@ export function AppShell({
   const params = useSearchParams();
   const router = useRouter();
   const status = params.get("status")?.toLowerCase() ?? "";
+  const library = params.get("library") ?? "active";
   const collapsedPreference = useSyncExternalStore(
     subscribeCollapse,
     readCollapse,
@@ -175,9 +182,12 @@ export function AppShell({
         ? "Use template"
         : null;
   const category =
-    status === "expiring soon"
-      ? "Expiring soon"
-      : statuses.find((item) => item.href.endsWith("=" + status))?.label;
+    library !== "active"
+      ? statuses.find((item) => item.href === "/dashboard?library=" + library)
+          ?.label
+      : status === "expiring soon"
+        ? "Expiring soon"
+        : statuses.find((item) => item.href.endsWith("=" + status))?.label;
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -214,8 +224,17 @@ export function AppShell({
   }
 
   function active(item: Nav) {
-    if (item.href.startsWith("/dashboard?"))
-      return pathname === "/dashboard" && item.href.endsWith("=" + status);
+    if (item.href.startsWith("/dashboard?library="))
+      return (
+        pathname === "/dashboard" &&
+        item.href === "/dashboard?library=" + library
+      );
+    if (item.href.startsWith("/dashboard?status="))
+      return (
+        pathname === "/dashboard" &&
+        library === "active" &&
+        item.href.endsWith("=" + status)
+      );
     if (item.href === "/dashboard")
       return (
         (pathname === "/dashboard" &&

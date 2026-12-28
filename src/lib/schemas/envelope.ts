@@ -108,6 +108,12 @@ export const manualNudgeResponseSchema = z.object({
 });
 
 export const envelopeListFiltersSchema = z.object({
+  library: z
+    .enum(["active", "favorites", "archive", "trash"])
+    .default("active"),
+  folder: z.string().max(160).optional(),
+  createdFrom: z.number().int().optional(),
+  createdTo: z.number().int().optional(),
   status: envelopeStatusSchema.optional(),
   deadline: z.enum(["active", "expired", "soon"]).optional(),
   sort: z.enum(["newest", "oldest", "name", "name-desc"]).default("newest"),

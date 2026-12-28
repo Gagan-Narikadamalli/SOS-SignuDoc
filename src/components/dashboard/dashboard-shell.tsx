@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  LibraryControls,
+  useLibraryManager,
+} from "@/components/library/library-controls";
+import type { LibraryFolder, LibraryView } from "@/lib/library-types";
 import { PlusIcon } from "lucide-react";
 import { useState, useTransition, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -21,6 +26,11 @@ import { ShellButton } from "@/components/shared/form-shell";
 
 type DashboardShellProps = {
   envelopes?: readonly DashboardEnvelopeListItem[];
+  library?: LibraryView;
+  folders?: LibraryFolder[];
+  folder?: string;
+  dateFrom?: string;
+  dateTo?: string;
   /** The search the page was loaded with, run on the server. */
   initialSearch?: string;
   initialState?: DashboardShellState;
@@ -36,6 +46,11 @@ type DashboardShellProps = {
 
 export function DashboardShell({
   envelopes: providedEnvelopes,
+  library = "active",
+  folders = [],
+  folder = "",
+  dateFrom = "",
+  dateTo = "",
   initialSearch = "",
   initialState = "default",
   selectedFilter = "All",
@@ -54,12 +69,21 @@ export function DashboardShell({
       ? ([] as readonly DashboardEnvelopeListItem[])
       : (providedEnvelopes ?? []);
   const isError = initialState === "error";
+  const manager = useLibraryManager(
+    "document",
+    folders,
+    envelopes.map((e) => ({ ...e, name: e.title })),
+  );
 
   function navigate(patch: {
     filter?: DashboardFilter;
     sort?: DashboardSort;
     display?: DashboardDisplay;
     search?: string;
+    library?: LibraryView;
+    folder?: string;
+    dateFrom?: string;
+    dateTo?: string;
   }) {
     startTransition(() =>
       router.push(
@@ -69,7 +93,14 @@ export function DashboardShell({
           filter: selectedFilter,
           sort,
           display,
+          library,
+          folder,
+          dateFrom,
+          dateTo,
           ...patch,
+          ...((patch.library && patch.library !== "active") || patch.folder
+            ? { view: "mine" as const }
+            : {}),
         }),
       ),
     );
@@ -78,7 +109,13 @@ export function DashboardShell({
     setSearchValue(event.target.value);
   }
   function handleResetFilters() {
-    navigate({ filter: "All", search: "", sort: "newest" });
+    navigate({
+      filter: "All",
+      search: "",
+      sort: "newest",
+      dateFrom: "",
+      dateTo: "",
+    });
     setSearchValue("");
   }
 
@@ -89,6 +126,16 @@ export function DashboardShell({
   return (
     <div className="space-y-5">
       <DashboardDocumentsHeader view={view} views={views} />
+      {!isError && (
+        <LibraryControls
+          manager={manager}
+          view={library}
+          folder={folder}
+          onNavigate={(library, folder) =>
+            navigate({ library, folder, filter: "All" })
+          }
+        />
+      )}
 
       {initialState === "empty" ? (
         view === "all" ? (
@@ -98,6 +145,12 @@ export function DashboardShell({
         )
       ) : (
         <DashboardDocumentsPanel
+          manager={manager}
+          library={library}
+          folder={folder}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          onDatesChange={(dateFrom, dateTo) => navigate({ dateFrom, dateTo })}
           envelopes={envelopes}
           filteredEnvelopes={envelopes}
           isError={isError}
