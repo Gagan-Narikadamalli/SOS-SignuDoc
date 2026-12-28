@@ -241,3 +241,62 @@ test("another member's draft stays theirs: an administrator neither lists nor op
 
   assert.ok(own.envelopes.some((envelope) => envelope.id === ownDraftId));
 });
+
+test("document filters run before pagination and separate active from expired", async () => {
+  const sender = await createUser("user", "Filter test");
+  const old = await createEnvelope(sender.userId, "Alpha offer");
+  const active = await createEnvelope(sender.userId, "Zulu offer");
+  const draft = await createEnvelope(sender.userId, "Beta draft", "draft");
+  const now = Math.floor(Date.now() / 1000);
+  await database.query(
+    "update envelopes set expires_at = $1, created_at = $2 where id = $3",
+    [now - 30, now - 60, old],
+  );
+  await database.query(
+    "update envelopes set expires_at = $1, created_at = $2 where id = $3",
+    [now + 60, now - 10, active],
+  );
+  await database.query("update envelopes set created_at = $1 where id = $2", [
+    now,
+    draft,
+  ]);
+  const query = async (filters: Parameters<typeof listEnvelopesForUser>[1]) => {
+    const result = await listEnvelopesForUser(sender.userId, filters, database);
+    return {
+      ids: result.envelopes.map((item) => item.id),
+      hasMore: result.hasMore,
+    };
+  };
+  assert.deepEqual(await query({ deadline: "expired", limit: 1 }), {
+    ids: [old],
+    hasMore: false,
+  });
+  assert.deepEqual(await query({ deadline: "active", limit: 1 }), {
+    ids: [active],
+    hasMore: false,
+  });
+  assert.deepEqual(await query({ status: "draft", limit: 1 }), {
+    ids: [draft],
+    hasMore: false,
+  });
+  assert.deepEqual(await query({ sort: "name", limit: 1, page: 2 }), {
+    ids: [draft],
+    hasMore: true,
+  });
+  assert.deepEqual(await query({ sort: "name-desc", limit: 1 }), {
+    ids: [active],
+    hasMore: true,
+  });
+  assert.deepEqual(await query({ sort: "oldest", limit: 1 }), {
+    ids: [old],
+    hasMore: true,
+  });
+  assert.deepEqual(await query({ sort: "newest", limit: 1 }), {
+    ids: [draft],
+    hasMore: true,
+  });
+  assert.deepEqual(await query({ search: "alpha", limit: 1 }), {
+    ids: [old],
+    hasMore: false,
+  });
+});

@@ -1241,7 +1241,7 @@ export function SigningLiveShell({
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-20 bg-[rgba(243,244,248,0.88)] backdrop-blur-md">
+      <header className="workspace-topbar sticky top-0 z-20 shadow-(--shadow-xs)">
         <div className="mx-auto flex w-full max-w-[1320px] items-center justify-between gap-4 px-4 py-3 sm:px-6 sm:py-4">
           <div className="flex min-w-0 items-center gap-5">
             <Brand href="/" />
@@ -1254,7 +1254,7 @@ export function SigningLiveShell({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2">
             <a
               className="btn-quiet min-h-11 px-3 sm:px-4"
               download="document.pdf"

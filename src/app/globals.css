@@ -44,31 +44,28 @@
 }
 
 /*
- * Soft Studio. A pale blue-grey page, white rounded cards that sit on it
- * without borders, one violet for anything the person can act on, and
- * status shown as tinted pills. Red is kept for errors and for actions that
- * cannot be undone.
+ * SOS workspace. Navy structure, slate surfaces, blue actions and clear status colors. Document pages retain their original appearance.
  */
 :root {
-  --page: #f3f4f8;
-  --bg: #f3f4f8;
+  --page: #f4f7fa;
+  --bg: #f4f7fa;
   --paper: #ffffff;
   --paper-raised: #ffffff;
-  --fg: #1c1d2b;
-  --secondary: #575a6e;
-  --tertiary: #6e7183;
-  --placeholder: #8b8ea0;
+  --fg: #172b42;
+  --secondary: #475b70;
+  --tertiary: #596d81;
+  --placeholder: #697e93;
   /*
    * The accent and its shades. An install with its own color replaces all
    * of these together, from a rule the layout adds (see brand-color.ts).
    */
-  --accent: #5340d6;
-  --accent-rgb: 83 64 214;
-  --accent-hover: #4433b8;
-  --accent-soft: #ece9fd;
-  --accent-soft-hover: #e0dbfb;
-  --accent-softer: #f4f2ff;
-  --accent-ink: #4433b8;
+  --accent: #185a86;
+  --accent-rgb: 24 90 134;
+  --accent-hover: #104568;
+  --accent-soft: #e5eff7;
+  --accent-soft-hover: #d6e8f4;
+  --accent-softer: #eff6fb;
+  --accent-ink: #104568;
   --danger: #b42318;
   --danger-hover: #912018;
   --danger-soft: #fdebea;
@@ -76,15 +73,15 @@
   --success-soft: #e3f6ec;
   --warning: #8a5300;
   --warning-soft: #fdf1d8;
-  --surface: #f6f6fa;
-  --surface-strong: #e6e7ee;
+  --surface: #f5f8fb;
+  --surface-strong: #e0e7ee;
   --shell-surface: #ffffff;
-  --border: #e6e7ee;
-  --border-strong: #cfd0dc;
-  --border-hover: #b4b6c6;
+  --border: #e0e7ee;
+  --border-strong: #bdcbd9;
+  --border-hover: #93a8bc;
   --hover: rgba(28, 29, 43, 0.05);
-  --shell-wash: #f3f4f8;
-  --canvas-wash: #e9eaf1;
+  --shell-wash: #f4f7fa;
+  --canvas-wash: #e6edf4;
   --shadow-soft: 0 18px 40px rgba(28, 29, 43, 0.12);
   --shadow-card: 0 2px 6px rgba(28, 29, 43, 0.04);
   --shadow-lift: 0 10px 30px rgba(28, 29, 43, 0.08);
@@ -96,7 +93,9 @@
   --signer-3-tint: rgba(217, 119, 6, 0.14);
   --signer-4: #047857;
   --signer-4-tint: rgba(5, 150, 105, 0.12);
-  --radius: 0.75rem;
+  --radius: 0.625rem;
+  --navy: #112d47;
+  --navy-hover: #204560;
 }
 
 /*
@@ -122,7 +121,7 @@
     font-family:
       var(--font-ui), "Plus Jakarta Sans", var(--font-thai), ui-sans-serif,
       system-ui, sans-serif;
-    letter-spacing: -0.005em;
+    letter-spacing: 0;
     text-rendering: optimizeLegibility;
   }
 
@@ -222,13 +221,15 @@
   /* A white card on the page. The main container on every screen. */
   .panel {
     position: relative;
-    border-radius: 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: 0.875rem;
     background: var(--paper);
+    box-shadow: var(--shadow-card);
   }
 
   /* A tinted well inside a card: a signer row, a summary, an empty state. */
   .well {
-    border-radius: 1rem;
+    border-radius: 0.75rem;
     background: var(--surface);
   }
 
@@ -248,7 +249,7 @@
   }
 
   .page-width {
-    width: min(1180px, calc(100% - 2rem));
+    width: min(1440px, calc(100% - 2rem));
     margin-inline: auto;
   }
 
@@ -287,7 +288,7 @@
   }
 
   .pill-neutral {
-    background: #eeeff4;
+    background: #e9eff5;
     color: var(--secondary);
   }
 
@@ -310,7 +311,8 @@
     flex-wrap: wrap;
     gap: 0.125rem;
     border-radius: 0.75rem;
-    background: var(--surface-strong);
+    background: var(--surface);
+    border: 1px solid var(--border);
     padding: 0.25rem;
   }
 
@@ -333,26 +335,27 @@
   }
 
   .segmented-item:hover {
-    color: var(--fg);
+    color: var(--accent-ink);
+    background: var(--accent-softer);
   }
 
   .segmented-item[aria-pressed="true"],
   .segmented-item[aria-selected="true"],
   .segmented-item[data-active="true"] {
     background: var(--paper);
-    color: var(--fg);
-    box-shadow: 0 1px 3px rgba(28, 29, 43, 0.12);
+    color: var(--accent-ink);
+    box-shadow: 0 1px 3px rgba(17, 45, 71, 0.09);
   }
 
   /* A text field drawn without the Input component. */
   .field-input {
-    min-height: 3rem;
+    min-height: 2.75rem;
     width: 100%;
     min-width: 0;
-    border: 1.5px solid var(--border-strong);
-    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.5rem;
     background: var(--paper);
-    padding: 0.625rem 1rem;
+    padding: 0.625rem 0.875rem;
     font-size: 0.875rem;
     color: var(--fg);
     outline: none;
@@ -399,8 +402,8 @@
     align-items: center;
     justify-content: center;
     gap: 0.375rem;
-    border: 1.5px solid var(--border-strong);
-    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.5rem;
     background: var(--paper);
     padding: 0 0.875rem;
     font-size: 0.8125rem;
@@ -469,5 +472,44 @@
     );
     background-position: center center;
     background-size: 22px 22px;
+  }
+}
+
+@layer components {
+  .workspace-sidebar {
+    background: var(--navy);
+    color: #e9f2fa;
+  }
+  .workspace-topbar {
+    background: var(--paper);
+    border-bottom: 1px solid var(--border);
+  }
+  .workspace-page {
+    width: min(1480px, 100%);
+    margin-inline: auto;
+    padding: clamp(1rem, 2.4vw, 2rem);
+  }
+  .workspace-nav-link[data-active="true"] {
+    background: #294c66;
+    color: white;
+    box-shadow: inset 3px 0 0 #8cc6e9;
+  }
+  .document-list-row:hover {
+    background: var(--accent-softer);
+  }
+  .canvas-toolbar {
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--paper);
+    box-shadow: var(--shadow-card);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

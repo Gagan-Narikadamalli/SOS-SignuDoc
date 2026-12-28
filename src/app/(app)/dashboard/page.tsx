@@ -1,6 +1,11 @@
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import {
   parseDashboardView,
+  parseDashboardFilter,
+  parseDashboardSort,
+  dashboardStatusFilterMap,
+  dashboardHref,
+  type DashboardDisplay,
   type DashboardView,
 } from "@/components/dashboard/dashboard-documents-surface";
 import { isAdminUser } from "@/lib/auth/admin";
@@ -15,7 +20,7 @@ import {
 import { listTeamsForUser } from "@/lib/teams";
 
 /** Envelopes on one page of the dashboard. */
-const DASHBOARD_PAGE_SIZE = 48;
+const DASHBOARD_PAGE_SIZE = 24;
 
 type DashboardPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -23,34 +28,6 @@ type DashboardPageProps = {
 
 function firstValue(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? "";
-}
-
-function buildDashboardHref({
-  page,
-  search,
-  view,
-}: {
-  page: number;
-  search: string;
-  view: DashboardView;
-}): string {
-  const params = new URLSearchParams();
-
-  if (view !== "mine") {
-    params.set("view", view);
-  }
-
-  if (search) {
-    params.set("q", search);
-  }
-
-  if (page > 1) {
-    params.set("page", String(page));
-  }
-
-  const query = params.toString();
-
-  return query ? `/dashboard?${query}` : "/dashboard";
 }
 
 export default async function DashboardPage({
@@ -61,6 +38,10 @@ export default async function DashboardPage({
   const params = await searchParams;
   const requestedView = parseDashboardView(firstValue(params.view));
   const search = firstValue(params.q).trim().slice(0, 160);
+  const filter = parseDashboardFilter(firstValue(params.status));
+  const sort = parseDashboardSort(firstValue(params.sort));
+  const display: DashboardDisplay =
+    firstValue(params.display) === "grid" ? "grid" : "list";
   const requestedPage = Number.parseInt(firstValue(params.page), 10);
   const page =
     Number.isSafeInteger(requestedPage) && requestedPage > 1
@@ -91,6 +72,14 @@ export default async function DashboardPage({
     const filters = {
       limit: DASHBOARD_PAGE_SIZE,
       page,
+      sort,
+      ...(filter === "Expired"
+        ? { deadline: "expired" as const }
+        : filter === "Sent"
+          ? { deadline: "active" as const }
+          : filter !== "All"
+            ? { status: dashboardStatusFilterMap[filter] }
+            : {}),
       ...(search ? { search } : {}),
     };
 
@@ -104,7 +93,7 @@ export default async function DashboardPage({
     // Nothing at all yet, as opposed to nothing that matches or nothing
     // on this page.
     initialState =
-      result.envelopes.length === 0 && !search && page === 1
+      result.envelopes.length === 0 && !search && filter === "All" && page === 1
         ? "empty"
         : "default";
   } catch {
@@ -114,17 +103,34 @@ export default async function DashboardPage({
   return (
     <DashboardShell
       // A new search or view starts the shell afresh, with its own search box.
-      key={`${view}:${search}`}
+      key={`${view}:${search}:${filter}:${sort}:${display}:${page}`}
       envelopes={result?.envelopes}
       initialSearch={search}
+      selectedFilter={filter}
+      sort={sort}
+      display={display}
       initialState={initialState}
       pagination={{
         newerHref:
           page > 1
-            ? buildDashboardHref({ page: page - 1, search, view })
+            ? dashboardHref({
+                page: page - 1,
+                search,
+                view,
+                filter,
+                sort,
+                display,
+              })
             : undefined,
         olderHref: result?.hasMore
-          ? buildDashboardHref({ page: page + 1, search, view })
+          ? dashboardHref({
+              page: page + 1,
+              search,
+              view,
+              filter,
+              sort,
+              display,
+            })
           : undefined,
       }}
       view={views.length > 1 ? view : undefined}

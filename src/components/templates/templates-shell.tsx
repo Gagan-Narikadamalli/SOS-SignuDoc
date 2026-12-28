@@ -1,7 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { Eye, Plus, Search, CopyPlus, Pencil } from "lucide-react";
+import {
+  Eye,
+  Plus,
+  Search,
+  CopyPlus,
+  Pencil,
+  Ellipsis,
+  Send,
+  Trash2,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 import { renderPdfThumbnail } from "@/lib/pdf-thumbnail";
@@ -18,6 +27,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { TemplateListItem } from "@/lib/templates";
 
 type TemplatesShellProps = {
@@ -26,7 +41,7 @@ type TemplatesShellProps = {
 };
 
 const pageDescription =
-  "Documents you send often, with their fields and signing order already in place.";
+  "Reusable documents with saved fields and recipient roles.";
 
 export function TemplatesShell({
   initialState,
@@ -157,7 +172,7 @@ export function TemplatesShell({
 
       {templates.length > 0 && (
         <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <label className="relative min-w-[14rem] flex-1 sm:max-w-md">
+          <label className="relative min-w-0 basis-full flex-1 sm:basis-auto sm:max-w-md">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-(--secondary)" />
             <input
               className="field-input w-full pl-9"
@@ -213,24 +228,23 @@ export function TemplatesShell({
                 document as a template.
               </p>
             </div>
-            <ShellButton href="/dashboard">Go to documents</ShellButton>
           </div>
         </section>
       ) : (
         <section
-          className="panel p-5 sm:p-7"
+          className="panel overflow-hidden"
           data-animate="enter"
           data-animate-delay="1"
         >
-          <ul className="space-y-3">
+          <ul className="divide-y divide-(--border)">
             {shown.map((template) => (
               <li
-                className="well flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between sm:p-5"
+                className="flex min-w-0 flex-col gap-3 px-4 py-4 transition-colors hover:bg-(--page) xl:flex-row xl:items-center xl:justify-between sm:px-5"
                 key={template.id}
               >
                 <div className="flex min-w-0 items-center gap-4">
                   <Link
-                    className="group relative block h-[74px] w-14 shrink-0"
+                    className="group relative block h-[66px] w-12 shrink-0"
                     title="Click to preview"
                     aria-label={`Preview ${template.name}`}
                     href={`/templates/${template.id}/edit?preview=1`}
@@ -240,8 +254,8 @@ export function TemplatesShell({
                       <Eye className="size-6" />
                     </span>
                   </Link>
-                  <div className="min-w-0 space-y-2">
-                    <h2 className="truncate text-[1.0625rem] font-extrabold text-(--fg)">
+                  <div className="min-w-0 space-y-1.5">
+                    <h2 className="break-words text-base font-semibold text-(--fg)">
                       <Link
                         href={`/templates/${template.id}/edit?preview=1`}
                         className="hover:underline"
@@ -249,7 +263,7 @@ export function TemplatesShell({
                         {template.name}
                       </Link>
                     </h2>
-                    <p className="text-sm leading-6 text-(--secondary)">
+                    <p className="text-xs leading-5 text-(--secondary)">
                       {template.pageCountLabel} · {template.fieldCountLabel} ·
                       Saved {template.createdAtLabel}
                     </p>
@@ -275,39 +289,52 @@ export function TemplatesShell({
                   >
                     <Pencil className="size-4" /> Edit template
                   </Link>
-                  <button
-                    type="button"
-                    className="btn-quiet min-h-11 px-3"
-                    disabled={!!copying}
-                    onClick={() => openCopy(template)}
-                    aria-label={`Create template copy of ${template.name}`}
-                  >
-                    <CopyPlus className="size-4" /> Copy template
-                  </button>
-                  <button
-                    aria-label={`Delete the template ${template.name}`}
-                    className="btn-quiet btn-quiet-danger min-h-11 px-4"
-                    onClick={() => {
-                      setDeleteError(null);
-                      setPendingDelete(template);
-                    }}
-                    type="button"
-                  >
-                    Delete
-                  </button>
-                  <ShellButton
-                    className="min-h-11"
-                    href={`/templates/${template.id}/send-many`}
-                    variant="secondary"
-                  >
-                    Send to many
-                  </ShellButton>
                   <ShellButton
                     className="min-h-11"
                     href={`/templates/${template.id}/use`}
                   >
                     Use template
                   </ShellButton>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="btn-quiet min-h-11 px-3"
+                        aria-label={`Actions for ${template.name}`}
+                      >
+                        <Ellipsis className="size-5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-48">
+                      <DropdownMenuItem asChild>
+                        <Link href={`/templates/${template.id}/edit?preview=1`}>
+                          <Eye /> Preview
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={!!copying}
+                        onSelect={() => openCopy(template)}
+                        aria-label={`Create template copy of ${template.name}`}
+                      >
+                        <CopyPlus /> Copy template
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link href={`/templates/${template.id}/send-many`}>
+                          <Send /> Send to many
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => {
+                          setDeleteError(null);
+                          setPendingDelete(template);
+                        }}
+                        aria-label={`Delete the template ${template.name}`}
+                      >
+                        <Trash2 /> Delete template
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               </li>
             ))}

@@ -9,11 +9,11 @@ export function StepIndicator({ current, steps }: StepIndicatorProps) {
   return (
     <nav
       aria-label="Progress"
-      className="panel px-3 py-3 sm:px-4"
+      className="canvas-toolbar px-2 py-2 sm:px-3"
       data-animate="enter"
       data-animate-delay="1"
     >
-      <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+      <ol className="grid grid-cols-2 gap-1 sm:grid-cols-4">
         {steps.map((step, index) => {
           const isComplete = index < current - 1;
           const isCurrent = index === current - 1;
@@ -21,13 +21,13 @@ export function StepIndicator({ current, steps }: StepIndicatorProps) {
           return (
             <li
               aria-current={isCurrent ? "step" : undefined}
-              className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 ${
+              className={`flex items-center gap-2 rounded-lg px-2 py-2 ${
                 isCurrent ? "bg-(--accent-softer)" : ""
               }`}
               key={step}
             >
               <span
-                className={`inline-flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                   isCurrent
                     ? "bg-(--accent) text-white"
                     : isComplete
@@ -42,7 +42,7 @@ export function StepIndicator({ current, steps }: StepIndicatorProps) {
                 )}
               </span>
               <span
-                className={`text-sm ${
+                className={`text-xs sm:text-sm ${
                   isCurrent
                     ? "font-bold text-(--accent-ink)"
                     : isComplete

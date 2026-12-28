@@ -2179,6 +2179,18 @@ async function listEnvelopes(
     nextParamIndex += 1;
   }
 
+  const now = Math.floor(Date.now() / 1000);
+  if (parsedFilters.deadline) {
+    const deadlinePlaceholder = `$${String(nextParamIndex)}`;
+    clauses.push(
+      parsedFilters.deadline === "expired"
+        ? `status = 'sent' AND expires_at IS NOT NULL AND expires_at <= ${deadlinePlaceholder}`
+        : `status = 'sent' AND (expires_at IS NULL OR expires_at > ${deadlinePlaceholder})`,
+    );
+    values.push(now);
+    nextParamIndex += 1;
+  }
+
   if (parsedFilters.search) {
     const searchPlaceholder = `$${String(nextParamIndex)}`;
     clauses.push(
@@ -2188,7 +2200,7 @@ async function listEnvelopes(
           SELECT 1
           FROM signers
           WHERE signers.envelope_id = envelopes.id
-            AND lower(signers.email) LIKE ${searchPlaceholder} ESCAPE '\\'
+            AND (lower(signers.email) LIKE ${searchPlaceholder} ESCAPE '\\' OR lower(signers.name) LIKE ${searchPlaceholder} ESCAPE '\\')
         )${
           // Across a team or the install, the sender too.
           showsSenders
@@ -2217,6 +2229,12 @@ async function listEnvelopes(
   const offsetPlaceholder = `$${String(nextParamIndex)}`;
   values.push((parsedFilters.page - 1) * parsedFilters.limit);
 
+  const orderBy = {
+    newest: "created_at DESC, id DESC",
+    oldest: "created_at ASC, id ASC",
+    name: "lower(title) ASC, id ASC",
+    "name-desc": "lower(title) DESC, id DESC",
+  }[parsedFilters.sort];
   const rows = await queryMany<EnvelopeRow>(
     database,
     `
@@ -2246,7 +2264,7 @@ async function listEnvelopes(
         updated_at AS "updatedAt"
       FROM envelopes
       WHERE ${clauses.join(" AND ")}
-      ORDER BY created_at DESC, id DESC
+      ORDER BY ${orderBy}
       LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}
     `,
     values,
@@ -2286,7 +2304,7 @@ async function listEnvelopes(
         : {}),
       contextLine: buildDashboardContextLine(envelope, signers, fields),
       createdAtLabel: formatShortDate(envelope.createdAt),
-      expired: isEnvelopeExpired(envelope, Math.floor(Date.now() / 1000)),
+      expired: isEnvelopeExpired(envelope, now),
       id: envelope.id,
       // The search on the server matches copy recipients too.
       searchableEmails: [

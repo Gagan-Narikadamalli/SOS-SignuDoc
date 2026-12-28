@@ -1613,7 +1613,7 @@ function PrepareLiveShellContent({
         className={
           preview
             ? "mx-auto max-w-[1050px]"
-            : "grid min-h-[calc(100vh-73px)] lg:grid-cols-[262px_minmax(0,1fr)_284px]"
+            : "grid min-h-[calc(100vh-73px)] lg:grid-cols-[248px_minmax(0,1fr)_260px]"
         }
       >
         {!preview && (
@@ -1880,7 +1880,7 @@ function PrepareLiveShellContent({
               </label>
             </div>
           )}
-          <div className="panel rounded-[1.25rem] px-4 py-3">
+          <div className="panel rounded-xl px-3 py-2">
             <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center">
               <div className="flex justify-center lg:justify-start">
                 <DocumentZoomControls
@@ -2137,7 +2137,7 @@ function PrepareLiveShellContent({
             </p>
           ) : null}
 
-          <div className="panel overflow-hidden rounded-[1.25rem]">
+          <div className="panel overflow-hidden rounded-xl">
             <div
               className={`relative overflow-auto p-3 sm:p-6 ${
                 zoomLevel > DEFAULT_DOCUMENT_ZOOM_LEVEL && !armedTool

@@ -1,14 +1,16 @@
 "use client";
 
 import { PlusIcon } from "lucide-react";
-import { useState, type ChangeEvent } from "react";
+import { useState, useTransition, type ChangeEvent } from "react";
+import { useRouter } from "next/navigation";
 
 import type { DashboardEnvelopeListItem } from "@/lib/envelopes";
 import {
   DashboardDocumentsHeader,
   DashboardDocumentsPanel,
-  dashboardStatusFilterMap,
-  dashboardViewHref,
+  dashboardHref,
+  type DashboardDisplay,
+  type DashboardSort,
   type DashboardFilter,
   type DashboardPagination,
   type DashboardShellState,
@@ -22,6 +24,9 @@ type DashboardShellProps = {
   /** The search the page was loaded with, run on the server. */
   initialSearch?: string;
   initialState?: DashboardShellState;
+  selectedFilter?: DashboardFilter;
+  sort?: DashboardSort;
+  display?: DashboardDisplay;
   pagination?: DashboardPagination;
   /** Whose envelopes are listed, when there is a choice. */
   view?: DashboardView;
@@ -33,53 +38,48 @@ export function DashboardShell({
   envelopes: providedEnvelopes,
   initialSearch = "",
   initialState = "default",
+  selectedFilter = "All",
+  sort = "newest",
+  display = "list",
   pagination,
   view,
   views,
 }: DashboardShellProps) {
   const [searchValue, setSearchValue] = useState(initialSearch);
-  const [selectedFilter, setSelectedFilter] = useState<DashboardFilter>("All");
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
 
   const envelopes =
     initialState === "empty"
       ? ([] as readonly DashboardEnvelopeListItem[])
       : (providedEnvelopes ?? []);
-  const normalizedSearchValue = searchValue.trim().toLowerCase();
-  const filteredEnvelopes = envelopes.filter((envelope) => {
-    const matchesFilter =
-      selectedFilter === "All"
-        ? true
-        : envelope.status === dashboardStatusFilterMap[selectedFilter];
-    const matchesSearch =
-      normalizedSearchValue.length === 0 ||
-      envelope.title.toLowerCase().includes(normalizedSearchValue) ||
-      (envelope.senderLabel?.toLowerCase().includes(normalizedSearchValue) ??
-        false) ||
-      envelope.searchableEmails.some((email) =>
-        email.toLowerCase().includes(normalizedSearchValue),
-      );
-
-    return matchesFilter && matchesSearch;
-  });
   const isError = initialState === "error";
 
+  function navigate(patch: {
+    filter?: DashboardFilter;
+    sort?: DashboardSort;
+    display?: DashboardDisplay;
+    search?: string;
+  }) {
+    startTransition(() =>
+      router.push(
+        dashboardHref({
+          view: view ?? "mine",
+          search: searchValue,
+          filter: selectedFilter,
+          sort,
+          display,
+          ...patch,
+        }),
+      ),
+    );
+  }
   function handleSearchChange(event: ChangeEvent<HTMLInputElement>) {
     setSearchValue(event.target.value);
   }
-
-  function handleFilterChange(filter: DashboardFilter) {
-    setSelectedFilter(filter);
-  }
-
   function handleResetFilters() {
-    if (initialSearch || pagination?.newerHref) {
-      // The list itself was searched, or is a later page: load the start.
-      window.location.assign(dashboardViewHref(view ?? "mine"));
-      return;
-    }
-
+    navigate({ filter: "All", search: "", sort: "newest" });
     setSearchValue("");
-    setSelectedFilter("All");
   }
 
   function handleRetry() {
@@ -99,9 +99,14 @@ export function DashboardShell({
       ) : (
         <DashboardDocumentsPanel
           envelopes={envelopes}
-          filteredEnvelopes={filteredEnvelopes}
+          filteredEnvelopes={envelopes}
           isError={isError}
-          onFilterChange={handleFilterChange}
+          onFilterChange={(filter) => navigate({ filter })}
+          onSortChange={(sort) => navigate({ sort })}
+          onDisplayChange={(display) => navigate({ display })}
+          pending={pending}
+          display={display}
+          sort={sort}
           onReset={handleResetFilters}
           onRetry={handleRetry}
           onSearchChange={handleSearchChange}

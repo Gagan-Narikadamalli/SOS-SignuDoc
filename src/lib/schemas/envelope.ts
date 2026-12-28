@@ -79,7 +79,9 @@ export const sendEnvelopeResponseSchema = z.object({
   notifiedSignerName: z.string().trim().min(1).max(160),
   redirectPath: z.string().trim().min(1),
   sentAt: unixTimestampSchema,
-  manualDrafts: z.array(z.object({ to: z.string(), subject: z.string(), body: z.string() })).optional(),
+  manualDrafts: z
+    .array(z.object({ to: z.string(), subject: z.string(), body: z.string() }))
+    .optional(),
   /** Whether the sender's own invitation was emailed, with signNowPath. */
   signNowEmailed: z.boolean().optional(),
   /** The sender's own signing page, when they can sign it now. */
@@ -107,6 +109,8 @@ export const manualNudgeResponseSchema = z.object({
 
 export const envelopeListFiltersSchema = z.object({
   status: envelopeStatusSchema.optional(),
+  deadline: z.enum(["active", "expired"]).optional(),
+  sort: z.enum(["newest", "oldest", "name", "name-desc"]).default("newest"),
   search: optionalTrimmedString(160),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),

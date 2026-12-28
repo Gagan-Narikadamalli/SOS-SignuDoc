@@ -6,19 +6,19 @@ type PageHeaderProps = {
   title: string;
 };
 
-/** The white card that opens a page: its title, one line about it, one action. */
+/** The heading that opens a page: its title, one line about it, one action. */
 export function PageHeader({ action, description, title }: PageHeaderProps) {
   return (
     <div
-      className="panel flex flex-col gap-5 px-6 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-8 sm:py-7"
+      className="flex flex-col gap-3 pb-2 sm:flex-row sm:items-center sm:justify-between"
       data-animate="enter"
     >
       <div className="min-w-0 space-y-1.5">
-        <h1 className="text-[clamp(1.625rem,3vw,2rem)] font-extrabold leading-[1.15] tracking-[-0.03em] text-(--fg)">
+        <h1 className="text-[clamp(1.5rem,2.4vw,1.875rem)] font-bold leading-[1.15] tracking-[-0.03em] text-(--fg)">
           {title}
         </h1>
         {description ? (
-          <p className="max-w-2xl text-[0.9375rem] leading-6 text-(--secondary)">
+          <p className="max-w-2xl text-sm leading-6 text-(--secondary)">
             {description}
           </p>
         ) : null}

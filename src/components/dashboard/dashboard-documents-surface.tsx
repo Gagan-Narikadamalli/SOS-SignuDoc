@@ -1,4 +1,18 @@
-import { PlusIcon, SearchIcon } from "lucide-react";
+import {
+  PlusIcon,
+  SearchIcon,
+  Grid2X2,
+  List,
+  Ellipsis,
+  FileText,
+  Pencil,
+  Download,
+  Clock3,
+  CheckCircle2,
+  XCircle,
+  Ban,
+  FilePenLine,
+} from "lucide-react";
 import Link from "next/link";
 import type { ChangeEventHandler, ReactNode } from "react";
 
@@ -10,6 +24,12 @@ import {
 } from "@/components/shared/document-thumbnail";
 import { ShellButton, StaticShellButton } from "@/components/shared/form-shell";
 import { PageHeader } from "@/components/shared/page-header";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 export type DashboardShellState = "default" | "empty" | "error";
 
@@ -44,7 +64,7 @@ export type DashboardPagination = {
 };
 
 export type DashboardFilter =
-  "All" | "Draft" | "Sent" | "Completed" | "Declined" | "Voided";
+  "All" | "Draft" | "Sent" | "Completed" | "Declined" | "Voided" | "Expired";
 
 type EnvelopeStatus = "draft" | "sent" | "completed" | "declined" | "voided";
 
@@ -55,10 +75,11 @@ export const filterOptions: readonly DashboardFilter[] = [
   "Completed",
   "Declined",
   "Voided",
+  "Expired",
 ];
 
 export const dashboardStatusFilterMap: Record<
-  Exclude<DashboardFilter, "All">,
+  Exclude<DashboardFilter, "All" | "Expired">,
   EnvelopeStatus
 > = {
   Completed: "completed",
@@ -68,8 +89,44 @@ export const dashboardStatusFilterMap: Record<
   Voided: "voided",
 };
 
-const documentsDescription =
-  "Track drafts, sent envelopes, and completed agreements in one place.";
+export type DashboardSort = "newest" | "oldest" | "name" | "name-desc";
+export type DashboardDisplay = "list" | "grid";
+export function parseDashboardFilter(value: string): DashboardFilter {
+  return (
+    filterOptions.find((f) => f.toLowerCase() === value.toLowerCase()) ?? "All"
+  );
+}
+export function parseDashboardSort(value: string): DashboardSort {
+  return value === "oldest" || value === "name" || value === "name-desc"
+    ? value
+    : "newest";
+}
+export function dashboardHref({
+  view = "mine",
+  search = "",
+  filter = "All",
+  sort = "newest",
+  display = "list",
+  page = 1,
+}: {
+  view?: DashboardView;
+  search?: string;
+  filter?: DashboardFilter;
+  sort?: DashboardSort;
+  display?: DashboardDisplay;
+  page?: number;
+} = {}) {
+  const params = new URLSearchParams();
+  if (view !== "mine") params.set("view", view);
+  if (search.trim()) params.set("q", search.trim().slice(0, 160));
+  if (filter !== "All") params.set("status", filter.toLowerCase());
+  if (sort !== "newest") params.set("sort", sort);
+  if (display !== "list") params.set("display", display);
+  if (page > 1) params.set("page", String(page));
+  return params.size ? "/dashboard?" + params : "/dashboard";
+}
+
+const documentsDescription = "Manage and track your documents.";
 
 const statusLabelMap: Record<EnvelopeStatus, string> = {
   completed: "Completed",
@@ -104,6 +161,11 @@ type DashboardDocumentsPanelProps = {
   onReset?: () => void;
   onRetry?: () => void;
   onSearchChange?: ChangeEventHandler<HTMLInputElement>;
+  onSortChange?: (sort: DashboardSort) => void;
+  onDisplayChange?: (display: DashboardDisplay) => void;
+  display?: DashboardDisplay;
+  sort?: DashboardSort;
+  pending?: boolean;
   pagination?: DashboardPagination;
   searchValue: string;
   selectedFilter: DashboardFilter;
@@ -113,6 +175,7 @@ type DashboardDocumentsPanelProps = {
 type EnvelopeGridProps = {
   envelopes: readonly DashboardEnvelopeListItem[];
   interactive: boolean;
+  display: DashboardDisplay;
 };
 
 type NoResultsStateProps = {
@@ -194,6 +257,11 @@ export function DashboardDocumentsPanel({
   onReset,
   onRetry,
   onSearchChange,
+  onSortChange,
+  onDisplayChange,
+  display = "grid",
+  sort = "newest",
+  pending = false,
   pagination,
   searchValue,
   selectedFilter,
@@ -202,63 +270,136 @@ export function DashboardDocumentsPanel({
   const hasSeededEnvelopes = envelopes.length > 0;
 
   return (
-    <section className="space-y-4" data-animate="enter" data-animate-delay="1">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div
-          aria-label="Filter documents"
-          className="segmented self-start"
-          role="group"
-        >
-          {filterOptions.map((filter) => {
-            const isActive = filter === selectedFilter;
+    <section
+      className="space-y-4"
+      data-animate="enter"
+      data-animate-delay="1"
+      aria-busy={pending}
+    >
+      <div className="panel space-y-3 p-3 sm:p-4">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div
+            aria-label="Filter documents"
+            className="flex max-w-full flex-wrap items-center gap-1"
+            role="group"
+          >
+            {filterOptions.map((filter) => {
+              const isActive = filter === selectedFilter;
 
-            if (!interactive) {
+              if (!interactive) {
+                return (
+                  <span
+                    className="segmented-item"
+                    data-active={isActive}
+                    key={filter}
+                  >
+                    {filter}
+                  </span>
+                );
+              }
+
               return (
-                <span
-                  className="segmented-item"
-                  data-active={isActive}
+                <button
+                  aria-pressed={isActive}
+                  className="segmented-item !min-h-9"
                   key={filter}
+                  onClick={() => onFilterChange?.(filter)}
+                  type="button"
                 >
                   {filter}
-                </span>
+                </button>
               );
-            }
+            })}
+          </div>
 
-            return (
-              <button
-                aria-pressed={isActive}
-                className="segmented-item"
-                key={filter}
-                onClick={() => onFilterChange?.(filter)}
-                type="button"
-              >
-                {filter}
+          {/* Search submits against the full document list, not only this page. */}
+          <SearchForm interactive={interactive}>
+            {selectedFilter !== "All" && (
+              <input
+                type="hidden"
+                name="status"
+                value={selectedFilter.toLowerCase()}
+              />
+            )}
+            {sort !== "newest" && (
+              <input type="hidden" name="sort" value={sort} />
+            )}
+            {display !== "list" && interactive && (
+              <input type="hidden" name="display" value={display} />
+            )}
+            {view && view !== "mine" ? (
+              <input name="view" type="hidden" value={view} />
+            ) : null}
+            <label className="flex min-h-[2.625rem] w-full items-center gap-2.5 rounded-lg border border-(--border-strong) bg-white px-3 text-(--tertiary) transition focus-within:ring-3 focus-within:ring-ring/50">
+              <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
+              <input
+                aria-label="Search by title or email..."
+                className="min-w-0 flex-1 bg-transparent py-2 text-sm text-(--fg) outline-none placeholder:text-(--placeholder)"
+                name="q"
+                onChange={interactive ? onSearchChange : undefined}
+                placeholder="Search by title or email..."
+                readOnly={!interactive}
+                tabIndex={interactive ? undefined : -1}
+                type="search"
+                maxLength={160}
+                value={searchValue}
+              />
+            </label>
+            {interactive && (
+              <button className="btn-quiet shrink-0" type="submit">
+                Search
               </button>
-            );
-          })}
+            )}
+          </SearchForm>
         </div>
-
-        {/* Typing narrows what is shown; Enter searches every envelope,
-            not only this page. */}
-        <SearchForm interactive={interactive}>
-          {view && view !== "mine" ? (
-            <input name="view" type="hidden" value={view} />
-          ) : null}
-          <label className="flex min-h-[2.625rem] w-full items-center gap-2.5 rounded-xl bg-white px-3.5 text-(--tertiary) transition focus-within:ring-3 focus-within:ring-ring/50">
-            <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
-            <input
-              aria-label="Search by title or email..."
-              className="min-w-0 flex-1 bg-transparent py-2 text-sm text-(--fg) outline-none placeholder:text-(--placeholder)"
-              name="q"
-              onChange={interactive ? onSearchChange : undefined}
-              placeholder="Search by title or email..."
-              readOnly={!interactive}
-              tabIndex={interactive ? undefined : -1}
-              type="search"
-              value={searchValue}
-            />
-          </label>
-        </SearchForm>
+        {interactive && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border) pt-3">
+            <p className="text-xs font-medium text-(--secondary)" role="status">
+              {pending
+                ? "Loading documents…"
+                : `${filteredEnvelopes.length} ${filteredEnvelopes.length === 1 ? "document" : "documents"}${pagination?.newerHref || pagination?.olderHref ? " on this page" : ""}`}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Sort documents"
+                className="field-input !min-h-9 w-auto text-xs"
+                value={sort}
+                onChange={(e) =>
+                  onSortChange?.(parseDashboardSort(e.target.value))
+                }
+              >
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="name">Name A–Z</option>
+                <option value="name-desc">Name Z–A</option>
+              </select>
+              <div
+                className="segmented !p-0.5"
+                role="group"
+                aria-label="Document layout"
+              >
+                <button
+                  type="button"
+                  className="segmented-item !px-2"
+                  aria-label="List view"
+                  aria-pressed={display === "list"}
+                  onClick={() => onDisplayChange?.("list")}
+                >
+                  <List className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  className="segmented-item !px-2"
+                  aria-label="Grid view"
+                  aria-pressed={display === "grid"}
+                  onClick={() => onDisplayChange?.("grid")}
+                >
+                  <Grid2X2 className="size-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {isError ? (
@@ -266,29 +407,34 @@ export function DashboardDocumentsPanel({
       ) : null}
 
       {filteredEnvelopes.length > 0 ? (
-        <EnvelopeGrid envelopes={filteredEnvelopes} interactive={interactive} />
-      ) : hasSeededEnvelopes || searchValue || pagination?.newerHref ? (
+        <EnvelopeGrid
+          envelopes={filteredEnvelopes}
+          interactive={interactive}
+          display={display}
+        />
+      ) : !isError &&
+        (hasSeededEnvelopes ||
+          searchValue ||
+          selectedFilter !== "All" ||
+          pagination?.newerHref) ? (
         <NoResultsState interactive={interactive} onReset={onReset} />
       ) : null}
 
-      {!isError && (hasSeededEnvelopes || pagination?.newerHref) ? (
+      {!isError &&
+      interactive &&
+      (pagination?.newerHref || pagination?.olderHref) ? (
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-          <p className="text-[0.8125rem] text-(--tertiary)">
-            Showing {filteredEnvelopes.length} of {envelopes.length} envelopes
-            {pagination?.newerHref || pagination?.olderHref
-              ? " on this page"
-              : ""}
-          </p>
+          <p className="text-xs text-(--secondary)">Browse documents</p>
           {interactive && (pagination?.newerHref || pagination?.olderHref) ? (
             <nav aria-label="Pages" className="flex items-center gap-2">
               {pagination.newerHref ? (
                 <ShellButton href={pagination.newerHref} variant="secondary">
-                  Newer
+                  Previous
                 </ShellButton>
               ) : null}
               {pagination.olderHref ? (
                 <ShellButton href={pagination.olderHref} variant="secondary">
-                  Older
+                  Next
                 </ShellButton>
               ) : null}
             </nav>
@@ -307,7 +453,7 @@ function SearchForm({
   children: ReactNode;
   interactive: boolean;
 }) {
-  const className = "w-full lg:w-[19rem]";
+  const className = "flex w-full min-w-0 gap-2 xl:max-w-sm";
 
   if (!interactive) {
     return <div className={className}>{children}</div>;
@@ -340,98 +486,218 @@ function ErrorBanner({ interactive, onRetry }: ErrorBannerProps) {
   );
 }
 
-function EnvelopeGrid({ envelopes, interactive }: EnvelopeGridProps) {
+const statusIcon = {
+  draft: FilePenLine,
+  sent: Clock3,
+  completed: CheckCircle2,
+  declined: XCircle,
+  voided: Ban,
+};
+
+function StatusPill({ envelope }: { envelope: DashboardEnvelopeListItem }) {
+  const Icon = envelope.expired ? Clock3 : statusIcon[envelope.status];
   return (
-    <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
-      {envelopes.map((envelope) => (
-        <li className="min-w-0" key={envelope.id}>
-          <EnvelopeCard envelope={envelope} interactive={interactive} />
-        </li>
-      ))}
-      <li className="min-w-0">
-        <UploadCard interactive={interactive} />
-      </li>
-    </ul>
+    <span
+      aria-label={`Status: ${envelope.expired ? "Expired" : statusLabelMap[envelope.status]}`}
+      className={cn(
+        "pill",
+        envelope.expired ? "pill-warning" : statusPillClasses[envelope.status],
+      )}
+    >
+      <Icon className="size-3.5" aria-hidden="true" />
+      {envelope.statusLabel}
+    </span>
+  );
+}
+
+function EnvelopeGrid({ envelopes, interactive, display }: EnvelopeGridProps) {
+  const list = interactive && display === "list";
+  return (
+    <div className={list ? "panel overflow-hidden" : ""}>
+      {list && (
+        <div
+          aria-hidden="true"
+          className="hidden grid-cols-[minmax(0,1fr)_156px_120px_44px] gap-4 border-b border-(--border) bg-(--surface) px-4 py-3 text-xs font-semibold text-(--secondary) md:grid"
+        >
+          <span>Document</span>
+          <span>Status</span>
+          <span>Created</span>
+          <span />
+        </div>
+      )}
+      <ul
+        className={
+          list
+            ? "divide-y divide-(--border)"
+            : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4"
+        }
+      >
+        {envelopes.map((envelope) => (
+          <li
+            className={cn(
+              "relative min-w-0",
+              list && "document-list-row transition-colors",
+            )}
+            key={envelope.id}
+          >
+            <EnvelopeCard
+              envelope={envelope}
+              interactive={interactive}
+              list={list}
+            />
+            {interactive && <EnvelopeActions envelope={envelope} list={list} />}
+          </li>
+        ))}
+        {!interactive && (
+          <li className="min-w-0">
+            <UploadCard interactive={false} />
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function EnvelopeActions({
+  envelope,
+  list,
+}: {
+  envelope: DashboardEnvelopeListItem;
+  list: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        "absolute right-2 z-10",
+        list ? "top-1/2 -translate-y-1/2 md:right-3" : "top-2",
+      )}
+    >
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            className="btn-quiet !min-h-8 !w-9 !px-0 shadow-xs"
+            type="button"
+            aria-label={`Actions for ${envelope.title}`}
+          >
+            <Ellipsis className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuItem asChild>
+            <Link href={`/envelopes/${envelope.id}`}>
+              <FileText />
+              View details
+            </Link>
+          </DropdownMenuItem>
+          {envelope.status === "draft" && (
+            <DropdownMenuItem asChild>
+              <Link href={`/envelopes/${envelope.id}/prepare`}>
+                <Pencil />
+                Edit draft
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {envelope.status === "completed" && (
+            <DropdownMenuItem asChild>
+              <a
+                href={`/api/envelopes/${envelope.id}/download?type=signed`}
+                download
+              >
+                <Download />
+                Signed PDF
+              </a>
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
 
 function EnvelopeCard({
   envelope,
   interactive,
+  list,
 }: {
   envelope: DashboardEnvelopeListItem;
   interactive: boolean;
+  list: boolean;
 }) {
-  const content = (
+  const thumbnail = (
+    <span
+      className={cn(
+        "flex shrink-0 items-center justify-center overflow-hidden bg-(--surface)",
+        list
+          ? "h-[62px] w-[47px] rounded-md border border-(--border) p-1"
+          : "h-44 rounded-lg p-3",
+      )}
+    >
+      {interactive ? (
+        <DocumentThumbnail envelopeId={envelope.id} title={envelope.title} />
+      ) : (
+        <SampleDocumentPage seed={envelope.id} />
+      )}
+    </span>
+  );
+  const metadata = (
+    <span className="block min-w-0 space-y-1">
+      <span
+        role="heading"
+        aria-level={2}
+        title={envelope.title}
+        className="block truncate text-sm font-bold leading-snug text-(--fg)"
+      >
+        {envelope.title}
+      </span>
+      {envelope.senderLabel && (
+        <span className="block truncate text-xs text-(--secondary)">
+          <span className="sr-only">Sent by </span>
+          {envelope.senderLabel}
+        </span>
+      )}
+      <span className="block truncate text-xs text-(--tertiary)">
+        {envelope.contextLine}
+      </span>
+    </span>
+  );
+  const content = list ? (
     <>
-      <span className="flex h-52 items-center justify-center rounded-2xl bg-(--surface) p-3.5 transition group-hover:bg-[#f0f0f6]">
-        {interactive ? (
-          <DocumentThumbnail envelopeId={envelope.id} title={envelope.title} />
-        ) : (
-          <SampleDocumentPage seed={envelope.id} />
-        )}
+      <span className="flex min-w-0 items-center gap-3">
+        {thumbnail}
+        {metadata}
       </span>
-
-      <span className="block min-w-0 space-y-1 px-1">
-        <span
-          className={cn(
-            "block truncate text-[0.9375rem] font-bold leading-snug",
-            envelope.status === "voided" ? "text-(--tertiary)" : "text-(--fg)",
-          )}
-          role="heading"
-          aria-level={2}
-        >
-          {envelope.title}
-        </span>
-        {envelope.senderLabel ? (
-          <span className="block truncate text-[0.8125rem] text-(--secondary)">
-            <span className="sr-only">Sent by </span>
-            {envelope.senderLabel}
-          </span>
-        ) : null}
-        <span className="block truncate text-[0.8125rem] text-(--tertiary)">
-          {envelope.contextLine}
+      <span className="flex flex-wrap items-center gap-2 md:block">
+        <StatusPill envelope={envelope} />
+        <span className="text-xs text-(--tertiary) md:hidden">
+          {envelope.createdAtLabel}
         </span>
       </span>
-
-      <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-1 pb-0.5">
-        <span
-          aria-label={`Status: ${
-            envelope.expired ? "Expired" : statusLabelMap[envelope.status]
-          }`}
-          className={cn(
-            "pill",
-            envelope.expired
-              ? "pill-danger"
-              : statusPillClasses[envelope.status],
-          )}
-        >
-          {envelope.statusLabel}
-        </span>
+      <span className="hidden text-xs text-(--tertiary) md:block">
+        {envelope.createdAtLabel}
+      </span>
+      <span className="hidden md:block" aria-hidden="true" />
+    </>
+  ) : (
+    <>
+      {thumbnail}
+      {metadata}
+      <span className="mt-auto flex flex-wrap items-center justify-between gap-2">
+        <StatusPill envelope={envelope} />
         <span className="text-xs text-(--tertiary)">
-          <span className="sr-only">Created </span>
           {envelope.createdAtLabel}
         </span>
       </span>
     </>
   );
-  const className =
-    "group panel flex h-full flex-col gap-3.5 rounded-[1.25rem] p-3.5";
-
-  if (!interactive) {
-    return <div className={className}>{content}</div>;
-  }
-
-  return (
-    <Link
-      className={cn(
-        className,
-        "transition hover:-translate-y-0.5 hover:shadow-(--shadow-lift)",
-      )}
-      href={`/envelopes/${envelope.id}`}
-    >
+  const className = list
+    ? "grid min-w-0 grid-cols-1 items-center gap-2 py-3 pl-3 pr-14 md:grid-cols-[minmax(0,1fr)_156px_120px_44px] md:gap-4 md:px-4"
+    : "group panel flex h-full min-w-0 flex-col gap-3 p-3 transition-shadow hover:shadow-(--shadow-lift)";
+  return interactive ? (
+    <Link className={className} href={`/envelopes/${envelope.id}`}>
       {content}
     </Link>
+  ) : (
+    <div className={className}>{content}</div>
   );
 }
 

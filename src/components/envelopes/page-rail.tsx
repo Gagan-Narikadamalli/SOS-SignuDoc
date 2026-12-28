@@ -112,7 +112,7 @@ export function PageRail({
       </div>
       <div
         ref={rail}
-        className="flex min-h-0 gap-3 overflow-auto overscroll-contain p-1 lg:flex-col"
+        className="flex min-h-0 gap-3 overflow-auto overscroll-contain p-2 lg:flex-col"
       >
         {pages.map((p) => {
           const num = p.pageNumber,
@@ -123,7 +123,7 @@ export function PageRail({
               key={num}
               aria-current={num === active ? "page" : undefined}
               aria-label={"Go to page " + num}
-              className="group w-20 shrink-0 cursor-pointer text-left lg:w-full"
+              className="group w-20 shrink-0 cursor-pointer text-left lg:mx-auto lg:w-full lg:max-w-[142px]"
               onClick={() => go(num)}
             >
               <span
@@ -131,7 +131,7 @@ export function PageRail({
                   "relative block overflow-hidden rounded-md bg-white shadow-sm ring-2 " +
                   (num === active
                     ? "ring-(--accent)"
-                    : "ring-slate-200 group-hover:ring-indigo-300")
+                    : "ring-slate-200 group-hover:ring-(--accent)")
                 }
                 style={{ aspectRatio: p.widthPt + "/" + p.heightPt }}
               >

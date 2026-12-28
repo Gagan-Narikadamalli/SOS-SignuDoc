@@ -266,7 +266,7 @@ export function DocumentAssistant({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full bg-(--accent) px-5 py-3 text-sm font-bold text-white shadow-xl"
+          className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-(--accent) px-5 py-3 text-sm font-bold text-white shadow-lg transition hover:brightness-110"
           aria-label="Open document assistant"
         >
           <Bot className="size-5" /> Document assistant
@@ -274,10 +274,10 @@ export function DocumentAssistant({
       ) : (
         <section
           aria-label="Document assistant"
-          className="flex max-h-[min(76dvh,680px)] w-[min(410px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-(--border-strong) bg-white text-(--fg) shadow-2xl"
+          className="flex max-h-[min(76dvh,680px)] w-[min(390px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-(--border-strong) bg-white text-(--fg) shadow-lg"
         >
-          <header className="flex items-center gap-3 border-b border-(--border-strong) bg-(--page) px-4 py-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--accent-softer) text-(--accent-ink)">
+          <header className="flex items-center gap-3 border-b border-(--border-strong) bg-white px-3 py-2.5">
+            <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-(--accent-softer) text-(--accent-ink)">
               <Bot className="size-5" />
             </span>
             <div className="min-w-0 flex-1">
@@ -299,7 +299,7 @@ export function DocumentAssistant({
           </header>
           <div
             ref={messages}
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+            className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3"
             aria-live="polite"
           >
             {!variables.length ? (

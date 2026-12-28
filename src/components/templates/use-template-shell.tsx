@@ -290,7 +290,7 @@ export function UseTemplateShell({
           {submitError}
         </p>
       )}
-      <div className="grid min-w-0 gap-3 lg:h-[calc(100dvh-10.5rem)] lg:min-h-[480px] lg:grid-cols-[290px_minmax(0,1fr)_166px]">
+      <div className="grid min-w-0 gap-3 lg:h-[calc(100dvh-10.5rem)] lg:min-h-[480px] lg:grid-cols-[270px_minmax(0,1fr)_154px]">
         <div
           ref={formLeft}
           className="panel min-h-0 min-w-0 space-y-4 overflow-auto p-4"
@@ -325,8 +325,8 @@ export function UseTemplateShell({
           <div className="rounded-lg bg-(--page) px-3 py-2 text-xs">
             <strong>Prepare as sender</strong>
             <p className="mt-1 text-(--secondary)">
-              Manager / employer values are editable only by you. Recipient
-              fields are completed during signing.
+              Update sender fields now. Recipients complete their assigned
+              fields when signing.
             </p>
           </div>
           <div className="flex flex-wrap gap-1 border-b border-slate-200 pb-2">
@@ -424,7 +424,7 @@ export function UseTemplateShell({
             stays unchanged.
           </p>
         </div>
-        <section className="flex min-h-0 min-w-0 flex-col rounded-2xl bg-slate-200/60 p-2">
+        <section className="flex min-h-0 min-w-0 flex-col rounded-xl bg-slate-200/60 p-2">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-1 rounded-xl bg-white p-2 text-xs font-semibold">
             <div className="flex items-center">
               <button

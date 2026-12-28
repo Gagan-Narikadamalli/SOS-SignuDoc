@@ -4,8 +4,8 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  background: #eef0f5;
-  color: #1e2132;
+  background: var(--canvas-wash);
+  color: var(--fg);
   font-size: 14px;
   color-scheme: light;
 }
@@ -13,7 +13,7 @@
 .status,
 .ribbon {
   background: white;
-  border-bottom: 1px solid #dde0ea;
+  border-bottom: 1px solid var(--border);
 }
 .top,
 .status,
@@ -28,7 +28,7 @@
   flex: 1;
   width: 0;
   max-width: 540px;
-  background: #f5f6fa;
+  background: var(--surface);
   border: 1px solid transparent;
   padding: 8px 12px;
   border-radius: 8px;
@@ -46,13 +46,13 @@
 .top button:last-child {
   margin-left: auto;
   color: white;
-  background: #5440d6;
+  background: var(--accent);
   font-weight: 700;
 }
 .top button:first-child {
   background: white;
-  color: #30354a;
-  border: 1px solid #d8d9e5;
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
 }
 .ribbon nav {
   gap: 18px;
@@ -65,9 +65,9 @@
   white-space: nowrap;
 }
 .ribbon nav button[aria-pressed="true"] {
-  border-color: #5543cc;
+  border-color: var(--accent-ink);
   font-weight: 700;
-  color: #5543cc;
+  color: var(--accent-ink);
 }
 .tools {
   border: 0;
@@ -110,15 +110,15 @@
 .tools button[aria-pressed="true"],
 .status button:hover,
 .tools label:hover {
-  background: #eeecff;
-  color: #4c37c4;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .tools select,
 .tools input:not([type="color"]) {
   background: #fff;
   min-height: 32px;
   border-radius: 6px;
-  border: 1px solid #d7dbe5;
+  border: 1px solid var(--border-strong);
   padding: 4px;
   max-width: 150px;
 }
@@ -140,7 +140,7 @@
 .divider {
   height: 24px;
   width: 1px;
-  background: #dfe2ea;
+  background: var(--border);
   margin-inline: 5px;
 }
 .scroll {
@@ -158,16 +158,16 @@
   outline: 1px solid #d0d6e2;
 }
 .status {
-  border-top: 1px solid #d7dbe5;
+  border-top: 1px solid var(--border-strong);
   padding-block: 4px;
-  color: #525971;
+  color: var(--secondary);
   font-size: 13px;
   gap: 14px;
 }
 .busy {
   padding: 8px;
-  background: #eceaff;
-  color: #403297;
+  background: var(--accent-softer);
+  color: var(--accent-ink);
   text-align: center;
 }
 @media (max-width: 640px) {
@@ -177,6 +177,16 @@
   }
   .top {
     gap: 5px;
+    flex-wrap: wrap;
+  }
+  .top input {
+    min-width: 110px;
+  }
+  .status {
+    flex-wrap: wrap;
+  }
+  .scroll {
+    padding: 12px;
   }
   .ribbon nav {
     gap: 11px;
@@ -204,4 +214,11 @@
   overflow: visible;
   position: relative;
   z-index: 2;
+}
+
+.top button:not(:disabled),
+.tools button:not(:disabled) {
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
