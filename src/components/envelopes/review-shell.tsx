@@ -277,7 +277,9 @@ export function ReviewShell({
   };
   const disabledReason = record.disabledReason ?? null;
   const missingSenderCount =
-    record.senderVariables?.filter((v) => !v.value.trim()).length ?? 0;
+    record.senderPendingCount ??
+    record.senderVariables?.filter((v) => !v.value.trim()).length ??
+    0;
   const firstSigner = activeRecord.signers[0];
   const stepOf = (signer: ReviewSigner) => signer.step ?? signer.order;
   const firstStep = firstSigner ? stepOf(firstSigner) : 1;

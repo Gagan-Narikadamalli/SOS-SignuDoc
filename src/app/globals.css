@@ -540,3 +540,8 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* A guide belongs to the rendered page, not a loading placeholder. */
+[data-field-viewport]:has([data-pdf-ready="false"]) [data-guide-marker] {
+  visibility: hidden;
+}

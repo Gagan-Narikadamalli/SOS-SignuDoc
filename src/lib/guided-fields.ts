@@ -3,7 +3,12 @@ import { senderVariableKey } from "./sender-variables.ts";
 type Position = { page: number; x: number; y: number; id?: string };
 
 export function compareFieldPosition(a: Position, b: Position) {
-  return a.page - b.page || a.y - b.y || a.x - b.x;
+  return (
+    a.page - b.page ||
+    a.y - b.y ||
+    a.x - b.x ||
+    (a.id ?? "").localeCompare(b.id ?? "")
+  );
 }
 
 // Match send validation: every occurrence of a sender variable must agree
@@ -60,4 +65,17 @@ export function pendingSignerFields<
     }
     return true;
   });
+}
+
+export function sameAnswerField(
+  a: { id?: string; groupId?: string; type: string },
+  b: { id?: string; groupId?: string; type: string },
+) {
+  return (
+    (!!a.id && a.id === b.id) ||
+    (a.type === b.type &&
+      (a.type === "radio" || a.type === "checkbox") &&
+      !!a.groupId &&
+      a.groupId === b.groupId)
+  );
 }

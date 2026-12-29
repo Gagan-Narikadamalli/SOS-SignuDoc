@@ -22,7 +22,7 @@ type PdfPageCanvasProps = {
   onTextSamples?: (page: number, samples: TextSample[]) => void;
   transparent?: boolean;
   documentUrl: string | null;
-  onRenderStateChange?: (state: PdfPageRenderState) => void;
+  onRenderStateChange?: (state: PdfPageRenderState, page: number) => void;
   pageNumber: number;
 };
 
@@ -43,6 +43,20 @@ export function PdfPageCanvas({
     width: 0,
   });
   const [renderState, setRenderState] = useState<PdfPageRenderState>("loading");
+  const [rendered, setRendered] = useState<{
+    page: number;
+    url: string | null;
+    width: number;
+    height: number;
+  } | null>(null);
+  const currentRenderState: PdfPageRenderState =
+    renderState === "ready" &&
+    (rendered?.page !== pageNumber ||
+      rendered.url !== documentUrl ||
+      rendered.width !== viewportSize.width ||
+      rendered.height !== viewportSize.height)
+      ? "loading"
+      : renderState;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -244,6 +258,12 @@ export function PdfPageCanvas({
           return;
         }
 
+        setRendered({
+          page: pageNumber,
+          url: documentUrl,
+          width: viewportSize.width,
+          height: viewportSize.height,
+        });
         setRenderState("ready");
       } catch (error) {
         if (
@@ -268,6 +288,7 @@ export function PdfPageCanvas({
     };
   }, [
     documentProxy,
+    documentUrl,
     pageNumber,
     viewportSize.height,
     viewportSize.width,
@@ -275,31 +296,32 @@ export function PdfPageCanvas({
   ]);
 
   useEffect(() => {
-    onRenderStateChange?.(renderState);
-  }, [onRenderStateChange, renderState]);
+    onRenderStateChange?.(currentRenderState, pageNumber);
+  }, [onRenderStateChange, currentRenderState, pageNumber]);
 
   return (
     <div
       aria-label={`Rendered PDF page ${pageNumber}`}
+      data-pdf-ready={currentRenderState === "ready" ? "true" : "false"}
       className="absolute inset-0 flex items-center justify-center"
       role="img"
     >
       <canvas
         className={`max-h-full max-w-full ${
-          renderState === "ready" ? "opacity-100" : "opacity-0"
+          currentRenderState === "ready" ? "opacity-100" : "opacity-0"
         }`}
         ref={canvasRef}
       />
-      {renderState !== "ready" ? (
+      {currentRenderState !== "ready" ? (
         <div className="absolute inset-0 z-1 flex items-center justify-center bg-white/92 px-6 text-center">
           <div className="well max-w-[320px] px-5 py-4">
             <p className="text-sm font-bold text-(--fg)">
-              {renderState === "error"
+              {currentRenderState === "error"
                 ? "We couldn't render this PDF page."
                 : "Rendering document page..."}
             </p>
             <p className="mt-1.5 text-sm leading-6 text-(--secondary)">
-              {renderState === "error"
+              {currentRenderState === "error"
                 ? "Reload the page or try this draft again in a moment."
                 : "Preparing the source PDF so placed fields stay aligned with the stored page size."}
             </p>

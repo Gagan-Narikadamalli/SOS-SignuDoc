@@ -992,17 +992,18 @@ function PrepareLiveShellContent({
       }
     />
   );
-  function jumpToField(f: FieldPlacement) {
+  function jumpToField(f: FieldPlacement, guided = false) {
     if (!f.id) return;
     setActivePage(f.page);
     setArmedTool(null);
     setSelectedSignerId(f.signerId);
     setSelectedFieldId(f.id);
-    requestAnimationFrame(() =>
-      document
-        .querySelector("[data-placed-field][aria-pressed=true]")
-        ?.scrollIntoView({ block: "nearest" }),
-    );
+    if (!guided)
+      requestAnimationFrame(() =>
+        document
+          .querySelector("[data-placed-field][aria-pressed=true]")
+          ?.scrollIntoView({ block: "nearest" }),
+      );
   }
   const pageFields = previewFields.filter((field) => field.page === activePage);
   const selectedField =
@@ -1017,7 +1018,7 @@ function PrepareLiveShellContent({
     );
     if (!target?.id) return;
     setPreview(false);
-    jumpToField(target);
+    jumpToField(target, true);
     setGuideTarget((previous) => ({
       id: target.id!,
       request: (previous?.request ?? 0) + 1,
@@ -1959,7 +1960,18 @@ function PrepareLiveShellContent({
               remaining={pendingSender.length}
               page={activePage}
               total={pageCount}
+              fieldTotal={senderVariables(fields).length}
+              completed={senderVariables(fields).length - pendingSender.length}
               label={guidedSender?.prefillKey}
+              hint={
+                guidedSender
+                  ? "Fill the value, then choose Next field."
+                  : undefined
+              }
+              onComplete={
+                canContinue && !isContinuing ? handleContinue : undefined
+              }
+              completionLabel="Go to signers"
               onNext={() => guideSender()}
               onPrevious={() => guideSender(true)}
             />
@@ -2518,7 +2530,12 @@ function PrepareLiveShellContent({
                       })
                     )}
 
-                    {guidedSender && <FieldGuideMarker field={guidedSender} />}
+                    {guidedSender && (
+                      <FieldGuideMarker
+                        key={guideTarget?.request}
+                        field={guidedSender}
+                      />
+                    )}
                     {armedTool ? (
                       <div className="pointer-events-none absolute inset-x-4 bottom-4 z-11 rounded-2xl bg-white/95 px-4 py-3 shadow-(--shadow-lift) ring-1 ring-[rgb(var(--accent-rgb)/0.18)] sm:inset-x-6 sm:bottom-6">
                         <p className="text-[0.8125rem] font-bold text-(--accent-ink)">

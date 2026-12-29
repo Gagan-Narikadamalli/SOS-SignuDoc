@@ -6,12 +6,18 @@ import {
   useGuidedFieldFocus,
   type GuideTarget,
 } from "@/components/shared/field-guide";
-import { pendingSignerFields, nextPendingField } from "@/lib/guided-fields";
+import {
+  pendingSignerFields,
+  nextPendingField,
+  sameAnswerField,
+  compareFieldPosition,
+} from "@/lib/guided-fields";
 import { DownloadIcon } from "lucide-react";
 import Image from "next/image";
 import {
   type PointerEvent as ReactPointerEvent,
   useEffect,
+  useCallback,
   useRef,
   useState,
   type ReactNode,
@@ -671,8 +677,17 @@ export function SigningLiveShell({
     (isMeaningConfirmed &&
       reauthEmail.trim().length > 0 &&
       reauthPassword.length > 0);
-  const [pdfRenderState, setPdfRenderState] =
-    useState<PdfPageRenderState>("loading");
+  const [pdfRender, setPdfRender] = useState<{
+    state: PdfPageRenderState;
+    page: number;
+  }>({ state: "loading", page: activePage });
+  const onPdfRender = useCallback((state: PdfPageRenderState, page: number) => {
+    setPdfRender((previous) =>
+      previous.state === state && previous.page === page
+        ? previous
+        : { state, page },
+    );
+  }, []);
   const [signatureValues, setSignatureValues] = useState<
     Record<string, SignatureEntry>
   >({});
@@ -845,29 +860,112 @@ export function SigningLiveShell({
       : Math.round(
           ((requiredFieldCount - remainingFields) / requiredFieldCount) * 100,
         );
-  const isDocumentReady = pdfRenderState === "ready";
+  const isDocumentReady =
+    pdfRender.state === "ready" && pdfRender.page === activePage;
   const [guideTarget, setGuideTarget] = useState<GuideTarget | null>(null);
-  const pendingSigning = pendingSignerFields(
-    record.currentSignerFields,
-    (field) =>
-      (field.required &&
-        !isFieldComplete(field, record.currentSignerFields, enteredValues)) ||
-      isInvalidEntry(field),
-  );
+  function pendingFor(values: EnteredValues) {
+    return pendingSignerFields(
+      record.currentSignerFields,
+      (field) =>
+        (field.required &&
+          !isFieldComplete(field, record.currentSignerFields, values)) ||
+        hasInvalidNumber(field, values.textValues) ||
+        (isTypedAnswerField(field) && tooLongAnswers[field.id] !== undefined) ||
+        isOverfilledCheckbox(
+          field,
+          record.currentSignerFields,
+          values.checkboxValues,
+        ),
+    );
+  }
+  const pendingSigning = pendingFor(enteredValues);
+  const completedRequired =
+    requiredFieldCount -
+    countAnswerableFields(
+      record.currentSignerFields,
+      (field) =>
+        field.required &&
+        (!isFieldComplete(field, record.currentSignerFields, enteredValues) ||
+          isInvalidEntry(field)),
+    );
   const guidePosition = record.currentSignerFields.find(
     (f) => f.id === guideTarget?.id,
   );
   const guidedSigning =
     guidePosition?.page === activePage ? guidePosition : undefined;
   useGuidedFieldFocus(guideTarget, isDocumentReady && Boolean(guidedSigning));
-  function guideSigning(backward = false) {
-    const field = nextPendingField(pendingSigning, guidePosition, backward);
-    if (!field) return;
-    setActivePage(field.page);
+  function jumpSigningField(
+    field: SigningCurrentField,
+    values = enteredValues,
+  ) {
+    // For a choice group needing several ticks, direct the recipient to an
+    // unanswered box; an overfilled group instead points to a checked box.
+    const group = record.currentSignerFields
+      .filter((candidate) => sameAnswerField(candidate, field))
+      .sort(compareFieldPosition);
+    const target = isGroupedCheckbox(field)
+      ? (group.find((candidate) =>
+          isOverfilledCheckbox(
+            field,
+            record.currentSignerFields,
+            values.checkboxValues,
+          )
+            ? values.checkboxValues[candidate.id]
+            : !values.checkboxValues[candidate.id],
+        ) ?? field)
+      : field;
+    setActivePage(target.page);
     setGuideTarget((previous) => ({
-      id: field.id,
+      id: target.id,
       request: (previous?.request ?? 0) + 1,
+      advanceOnCommit: pendingFor(values).some((candidate) =>
+        sameAnswerField(candidate, field),
+      ),
     }));
+  }
+  function guideSigning(backward = false) {
+    const anchor =
+      pendingSigning.find(
+        (field) => guidePosition && sameAnswerField(field, guidePosition),
+      ) ?? guidePosition;
+    const field = nextPendingField(pendingSigning, anchor, backward);
+    if (field) jumpSigningField(field);
+  }
+  function openFinishReview() {
+    setSubmitError(null);
+    setIsFinishDialogOpen(true);
+  }
+  // Advance only after an explicit answer is committed, and only within the
+  // active guide. Never sign, initial, or select a checkbox automatically.
+  function advanceAfterCommit(
+    field: SigningCurrentField,
+    nextValues: EnteredValues,
+  ) {
+    if (
+      !guidedSigning ||
+      !guideTarget?.advanceOnCommit ||
+      !sameAnswerField(field, guidedSigning)
+    )
+      return false;
+    const pending = pendingFor(nextValues);
+    const sameGroup = pending.find((candidate) =>
+      sameAnswerField(candidate, field),
+    );
+    if (sameGroup) {
+      if (isGroupedCheckbox(field)) jumpSigningField(sameGroup, nextValues);
+      return false;
+    }
+    const anchor =
+      record.currentSignerFields
+        .filter((candidate) => sameAnswerField(candidate, field))
+        .sort(compareFieldPosition)[0] ?? field;
+    const next = nextPendingField(pending, anchor);
+    if (next) jumpSigningField(next, nextValues);
+    else {
+      setGuideTarget(null);
+      openFinishReview();
+    }
+    return true;
   }
 
   useEffect(() => {
@@ -980,11 +1078,12 @@ export function SigningLiveShell({
     setSubmitError(null);
 
     if (!existingFieldEntry && reusableEntry) {
-      setSignatureValues((current) => ({
-        ...current,
-        // The field it came from already carries any choice to save it.
+      const next = {
+        ...signatureValues,
         [field.id]: { ...reusableEntry, remember: false },
-      }));
+      };
+      setSignatureValues(next);
+      advanceAfterCommit(field, { ...enteredValues, signatureValues: next });
       return;
     }
 
@@ -1397,9 +1496,18 @@ export function SigningLiveShell({
                 remaining={pendingSigning.length}
                 page={activePage}
                 total={record.pageCount}
-                label={
-                  guidedSigning ? getSummaryLabel(guidedSigning) : undefined
+                fieldTotal={requiredFieldCount}
+                completed={completedRequired}
+                label={guidedSigning ? getFieldLabel(guidedSigning) : undefined}
+                hint={
+                  guidedSigning && isTypedAnswerField(guidedSigning)
+                    ? "Enter or Tab to continue."
+                    : undefined
                 }
+                onComplete={
+                  canFinish && !isSubmitting ? openFinishReview : undefined
+                }
+                completionLabel="Review & finish"
                 startLabel={guideTarget ? "Next field" : "Start signing"}
                 onNext={() => guideSigning()}
                 onPrevious={() => guideSigning(true)}
@@ -1444,7 +1552,7 @@ export function SigningLiveShell({
                     >
                       <PdfPageCanvas
                         documentUrl={record.documentUrl}
-                        onRenderStateChange={setPdfRenderState}
+                        onRenderStateChange={onPdfRender}
                         pageNumber={activePage}
                       />
 
@@ -1477,26 +1585,23 @@ export function SigningLiveShell({
                               signerName={record.signer.name}
                               onCheckboxChange={(checked) => {
                                 setSubmitError(null);
-                                setCheckboxValues((current) => {
-                                  const next = {
-                                    ...current,
-                                    [field.id]: checked,
-                                  };
-
-                                  // Choosing one radio button lets go of
-                                  // the others in its group.
-                                  if (field.type === "radio" && checked) {
-                                    for (const button of getRadioGroup(
-                                      field,
-                                      record.currentSignerFields,
-                                    )) {
-                                      if (button.id !== field.id) {
-                                        next[button.id] = false;
-                                      }
-                                    }
+                                const next = {
+                                  ...checkboxValues,
+                                  [field.id]: checked,
+                                };
+                                if (field.type === "radio" && checked) {
+                                  for (const button of getRadioGroup(
+                                    field,
+                                    record.currentSignerFields,
+                                  )) {
+                                    if (button.id !== field.id)
+                                      next[button.id] = false;
                                   }
-
-                                  return next;
+                                }
+                                setCheckboxValues(next);
+                                advanceAfterCommit(field, {
+                                  ...enteredValues,
+                                  checkboxValues: next,
                                 });
                               }}
                               onSignatureClick={() =>
@@ -1504,18 +1609,64 @@ export function SigningLiveShell({
                               }
                               onTextChange={(value) => {
                                 setSubmitError(null);
-                                setTextValues((current) => ({
-                                  ...current,
+                                const next = {
+                                  ...textValues,
                                   [field.id]: value,
-                                }));
+                                };
+                                setTextValues(next);
+                                if (field.type === "dropdown")
+                                  advanceAfterCommit(field, {
+                                    ...enteredValues,
+                                    textValues: next,
+                                  });
                               }}
+                              onTextCommit={(value) =>
+                                value.trim().length > 0 &&
+                                advanceAfterCommit(field, {
+                                  ...enteredValues,
+                                  textValues: {
+                                    ...textValues,
+                                    [field.id]: value,
+                                  },
+                                })
+                              }
                               signatureEntry={signatureValues[field.id]}
                               textValue={textValues[field.id] ?? ""}
                             />
                           ))
                         : null}
                       {isDocumentReady && guidedSigning && (
-                        <FieldGuideMarker field={guidedSigning} />
+                        <>
+                          {pageCurrentFields
+                            .filter(
+                              (field) =>
+                                field.id !== guidedSigning.id &&
+                                sameAnswerField(field, guidedSigning),
+                            )
+                            .map((field) => (
+                              <FieldGuideMarker
+                                key={field.id}
+                                field={field}
+                                related
+                              />
+                            ))}
+                          <FieldGuideMarker
+                            key={guideTarget?.request}
+                            field={guidedSigning}
+                            label={
+                              guidedSigning.type === "signature"
+                                ? "Click to sign"
+                                : guidedSigning.type === "initials"
+                                  ? "Add initials"
+                                  : guidedSigning.type === "radio" ||
+                                      guidedSigning.type === "dropdown"
+                                    ? "Choose here"
+                                    : guidedSigning.type === "checkbox"
+                                      ? "Check here"
+                                      : "Fill here"
+                            }
+                          />
+                        </>
                       )}
                     </div>
                   </div>
@@ -1601,10 +1752,7 @@ export function SigningLiveShell({
                 <ShellButton
                   className="w-full"
                   disabled={!canFinish || isDeclining || isSubmitting}
-                  onClick={() => {
-                    setSubmitError(null);
-                    setIsFinishDialogOpen(true);
-                  }}
+                  onClick={openFinishReview}
                 >
                   {isApprover ? "Approve" : "Finish"}
                 </ShellButton>
@@ -1622,27 +1770,30 @@ export function SigningLiveShell({
                 </span>
               </div>
               <div className="mt-3 space-y-2">
-                {actionSummaryFields.map((field) => (
-                  <FieldStatusRow
-                    isComplete={isFieldComplete(
-                      field,
-                      record.currentSignerFields,
-                      enteredValues,
-                    )}
-                    isInvalid={isInvalidEntry(field)}
-                    key={field.id}
-                    label={`${getSummaryLabel(field)} · Page ${field.page}`}
-                    value={getCompletionValue(
-                      field,
-                      record.currentSignerFields,
-                      {
-                        ...enteredValues,
-                        localDateLabels,
-                        signerName: record.signer.name,
-                      },
-                    )}
-                  />
-                ))}
+                {[...actionSummaryFields]
+                  .sort(compareFieldPosition)
+                  .map((field) => (
+                    <FieldStatusRow
+                      onSelect={() => jumpSigningField(field)}
+                      isComplete={isFieldComplete(
+                        field,
+                        record.currentSignerFields,
+                        enteredValues,
+                      )}
+                      isInvalid={isInvalidEntry(field)}
+                      key={field.id}
+                      label={`${getSummaryLabel(field)} · Page ${field.page}`}
+                      value={getCompletionValue(
+                        field,
+                        record.currentSignerFields,
+                        {
+                          ...enteredValues,
+                          localDateLabels,
+                          signerName: record.signer.name,
+                        },
+                      )}
+                    />
+                  ))}
               </div>
             </section>
           </aside>
@@ -1665,21 +1816,29 @@ export function SigningLiveShell({
               ...current,
               [signatureModal.type]: entry,
             }));
-            setSignatureValues((current) => ({
-              // One signature is kept per document: the one last chosen to
-              // save, so ticking Save here clears it on the other fields.
+            const next = {
+              // Keep only the last signature marked to remember.
               ...(entry.remember
                 ? Object.fromEntries(
-                    Object.entries(current).map(([id, value]) => [
+                    Object.entries(signatureValues).map(([id, value]) => [
                       id,
                       value.remember ? { ...value, remember: false } : value,
                     ]),
                   )
-                : current),
+                : signatureValues),
               [signatureModal.fieldId]: entry,
-            }));
+            };
+            setSignatureValues(next);
             setSubmitError(null);
             setSignatureModal(null);
+            const field = record.currentSignerFields.find(
+              (candidate) => candidate.id === signatureModal.fieldId,
+            );
+            if (field)
+              advanceAfterCommit(field, {
+                ...enteredValues,
+                signatureValues: next,
+              });
           }}
           onClearDrawnSignature={() =>
             setDrawnSignatureVersion((current) => current + 1)
@@ -1997,6 +2156,7 @@ function CurrentSignerField({
   onCheckboxChange,
   onSignatureClick,
   onTextChange,
+  onTextCommit,
   signatureEntry,
   signerName,
   textValue,
@@ -2011,6 +2171,7 @@ function CurrentSignerField({
   onCheckboxChange: (checked: boolean) => void;
   onSignatureClick: () => void;
   onTextChange: (value: string) => void;
+  onTextCommit: (value: string) => boolean;
   signatureEntry?: SignatureEntry;
   /** What a name field shows: the name the sender gave this signer. */
   signerName: string;
@@ -2131,6 +2292,16 @@ function CurrentSignerField({
           id={`signing-field-${field.id}`}
           name={`signing-field-${field.id}`}
           onChange={(event) => onTextChange(event.target.value)}
+          enterKeyHint="next"
+          onKeyDown={(event) => {
+            if (
+              !event.nativeEvent.isComposing &&
+              (event.key === "Enter" ||
+                (event.key === "Tab" && !event.shiftKey)) &&
+              onTextCommit(event.currentTarget.value)
+            )
+              event.preventDefault();
+          }}
           placeholder={showInlineLabel ? getFieldLabel(field) : ""}
           value={textValue}
         />
@@ -2163,6 +2334,16 @@ function CurrentSignerField({
           inputMode="decimal"
           name={`signing-field-${field.id}`}
           onChange={(event) => onTextChange(event.target.value)}
+          enterKeyHint="next"
+          onKeyDown={(event) => {
+            if (
+              !event.nativeEvent.isComposing &&
+              (event.key === "Enter" ||
+                (event.key === "Tab" && !event.shiftKey)) &&
+              onTextCommit(event.currentTarget.value)
+            )
+              event.preventDefault();
+          }}
           placeholder={showInlineLabel ? "Number" : ""}
           value={textValue}
         />
@@ -2945,11 +3126,13 @@ function DialogFrame({
 }
 
 function FieldStatusRow({
+  onSelect,
   isComplete,
   isInvalid,
   label,
   value,
 }: {
+  onSelect: () => void;
   isComplete: boolean;
   /** Filled in, but with something the field cannot take. */
   isInvalid: boolean;
@@ -2957,7 +3140,11 @@ function FieldStatusRow({
   value: string;
 }) {
   return (
-    <div className="well flex items-center justify-between gap-3 rounded-xl px-3.5 py-3">
+    <button
+      type="button"
+      onClick={onSelect}
+      className="well flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left hover:ring-1 hover:ring-sky-300 focus-visible:outline-2 focus-visible:outline-sky-700"
+    >
       <div className="min-w-0">
         <p className="text-xs font-semibold text-(--tertiary)">{label}</p>
         <p className="mt-0.5 truncate text-sm font-semibold text-(--fg)">
@@ -2975,6 +3162,6 @@ function FieldStatusRow({
       >
         {isInvalid ? "Fix this" : isComplete ? "Complete" : "Required"}
       </span>
-    </div>
+    </button>
   );
 }

@@ -1,5 +1,6 @@
 import type { LibraryMeta } from "./library-types.ts";
 import { draftRoleEmail, isDraftRoleEmail } from "./envelope-workflow.ts";
+import { pendingSenderFields } from "./guided-fields.ts";
 import { senderVariables, senderVariableProblem } from "./sender-variables.ts";
 import { randomUUID } from "node:crypto";
 
@@ -430,6 +431,7 @@ export type ReviewSignerSummary = {
 export type ReviewEnvelopeData = {
   canSend: boolean;
   senderVariables?: ReturnType<typeof senderVariables>;
+  senderPendingCount?: number;
   /**
    * The install's signing provider, when the sender may choose signatures
    * in the signers' own names. Null without one, or in Part 11 mode.
@@ -2871,6 +2873,7 @@ export async function getReviewEnvelopeDataForUser(
   return {
     canSend: !isEmpty && !disabledReason,
     senderVariables: senderVariables(fields),
+    senderPendingCount: pendingSenderFields(fields).length,
     // Approvers approve on SignuDoc's own page, so a signing provider is
     // not offered alongside them (see sendDraftEnvelope).
     signingProvider:

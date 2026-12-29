@@ -4,6 +4,7 @@ import {
   nextPendingField,
   pendingSenderFields,
   pendingSignerFields,
+  sameAnswerField,
 } from "./guided-fields.ts";
 
 const at = (id: string, page = 1, y = 0.1, x = 0.1) => ({ id, page, y, x });
@@ -61,5 +62,29 @@ test("signer guidance visits only validation failures and groups choices", () =>
       (f) => f.id,
     ),
     ["a", "late"],
+  );
+});
+
+test("overlapping field placements remain individually navigable", () => {
+  const first = at("a"),
+    second = at("b"),
+    fields = [second, first];
+  assert.equal(nextPendingField(fields, undefined)?.id, "a");
+  assert.equal(nextPendingField(fields, first)?.id, "b");
+  assert.equal(nextPendingField(fields, second, true)?.id, "a");
+});
+test("only members of the same choice answer share a guided commit", () => {
+  const a = { ...at("a"), type: "checkbox", groupId: "group" };
+  assert.equal(
+    sameAnswerField(a, { ...at("b", 2), type: "checkbox", groupId: "group" }),
+    true,
+  );
+  assert.equal(
+    sameAnswerField(a, { ...at("c"), type: "radio", groupId: "group" }),
+    false,
+  );
+  assert.equal(
+    sameAnswerField(a, { ...at("d"), type: "checkbox", groupId: "other" }),
+    false,
   );
 });

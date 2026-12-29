@@ -13,11 +13,20 @@ import {
   type PdfDocumentProxy,
 } from "@/components/envelopes/pdf-page-canvas";
 import { PageRail, type Paper } from "@/components/envelopes/page-rail";
-import { FieldGuide, FieldGuideMarker } from "@/components/shared/field-guide";
+import {
+  FieldGuide,
+  FieldGuideMarker,
+  useGuidedFieldFocus,
+  type GuideTarget,
+} from "@/components/shared/field-guide";
 import { pendingSenderFields, nextPendingField } from "@/lib/guided-fields";
 import { SenderFieldList } from "@/components/envelopes/sender-field-list";
 import { DocumentAssistant } from "@/components/envelopes/document-assistant";
-import { BoxText, initialStyle } from "@/components/envelopes/field-appearance";
+import {
+  BoxText,
+  initialStyle,
+  fontCss,
+} from "@/components/envelopes/field-appearance";
 import { PreviewLayer } from "@/components/envelopes/preview-layer";
 import { senderVariables, senderVariableKey } from "@/lib/sender-variables";
 import { numberedFields } from "@/lib/field-design";
@@ -47,6 +56,7 @@ export function UseTemplateShell({
   const [pages, setPages] = useState<Paper[]>([]);
   const [active, setActive] = useState(1);
   const [selected, setSelected] = useState<string>();
+  const [guideTarget, setGuideTarget] = useState<GuideTarget | null>(null);
   const [final, setFinal] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [valueHistory, setValueHistory] = useState(() => ({
@@ -83,6 +93,39 @@ export function UseTemplateShell({
   const [zoom, setZoom] = useState(100);
   const viewport = useRef<HTMLDivElement>(null);
   const formLeft = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const knownPage = pages.some((page) => page.pageNumber === active);
+  useGuidedFieldFocus(
+    guideTarget,
+    !final && selected === guideTarget?.id && knownPage,
+  );
+  // Read the requested page's geometry first, independent of the thumbnail rail.
+  useEffect(() => {
+    if (!pdf) return;
+    let cancelled = false;
+    void pdf
+      .getPage(active)
+      .then((pg: Awaited<ReturnType<PdfDocumentProxy["getPage"]>>) => {
+        if (cancelled) return;
+        const size = pg.getViewport({ scale: 1 });
+        setPages((previous) =>
+          previous.some((page) => page.pageNumber === active)
+            ? previous
+            : [
+                ...previous,
+                {
+                  pageNumber: active,
+                  widthPt: size.width,
+                  heightPt: size.height,
+                },
+              ],
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pdf, active]);
   const [loadProblem, setLoadProblem] = useState(false);
   useEffect(() => {
     if (!pdf || !template) return;
@@ -142,13 +185,12 @@ export function UseTemplateShell({
     );
   }
 
-  const papers = pages.length
-    ? pages
-    : Array.from({ length: template.pageCount }, (_, i) => ({
-        pageNumber: i + 1,
-        widthPt: 612,
-        heightPt: 792,
-      }));
+  const paperMap = new Map(pages.map((page) => [page.pageNumber, page]));
+  const papers = Array.from(
+    { length: template.pageCount },
+    (_, i) =>
+      paperMap.get(i + 1) ?? { pageNumber: i + 1, widthPt: 612, heightPt: 792 },
+  );
   const page = papers[active - 1]!;
   const original = template.fields.map((f, i) => ({
     ...f,
@@ -173,14 +215,23 @@ export function UseTemplateShell({
   const pending = pendingSenderFields(fields);
   function guideNext(backward = false) {
     const field = nextPendingField(pending, selectedField, backward);
-    if (field) edit(field);
+    if (!field?.id) return;
+    setActive(field.page);
+    setFinal(false);
+    setSelected(field.id);
+    setGuideTarget((previous) => ({
+      id: field.id!,
+      request: (previous?.request ?? 0) + 1,
+    }));
   }
   function go(n: number) {
     setActive(n);
     setSelected(undefined);
+    setGuideTarget(null);
     viewport.current?.scrollTo({ top: 0, left: 0 });
   }
   function jump(f: FieldPlacement) {
+    setGuideTarget(null);
     setActive(f.page);
     setSelected(f.id);
     setFinal(false);
@@ -267,7 +318,12 @@ export function UseTemplateShell({
   }
 
   return (
-    <form noValidate onSubmit={handleSubmit} className="space-y-3">
+    <form
+      ref={formRef}
+      noValidate
+      onSubmit={handleSubmit}
+      className="space-y-3"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="section-eyebrow">
@@ -364,16 +420,6 @@ export function UseTemplateShell({
               Redo
             </button>
           </div>
-          {variables.length > 0 && (
-            <FieldGuide
-              remaining={pending.length}
-              page={active}
-              total={template.pageCount}
-              label={selectedField?.prefillKey}
-              onNext={() => guideNext()}
-              onPrevious={() => guideNext(true)}
-            />
-          )}
           <SenderFieldList
             fields={fields}
             disabled={isSubmitting}
@@ -452,6 +498,32 @@ export function UseTemplateShell({
           </p>
         </div>
         <section className="flex min-h-0 min-w-0 flex-col rounded-xl bg-slate-200/60 p-2">
+          {variables.length > 0 && (
+            <div className="mb-2">
+              <FieldGuide
+                remaining={pending.length}
+                page={active}
+                total={template.pageCount}
+                fieldTotal={variables.length}
+                completed={variables.length - pending.length}
+                label={selectedField?.prefillKey}
+                hint={
+                  guideTarget
+                    ? "Enter the value, then choose Next field."
+                    : undefined
+                }
+                onNext={() => guideNext()}
+                onPrevious={() => guideNext(true)}
+                onComplete={
+                  canSubmit && !isSubmitting
+                    ? () => formRef.current?.requestSubmit()
+                    : undefined
+                }
+                completionLabel="Open field editor"
+                insidePanel
+              />
+            </div>
+          )}
           <div className="mb-2 flex flex-wrap items-center justify-between gap-1 rounded-xl bg-white p-2 text-xs font-semibold">
             <div className="flex items-center">
               <button
@@ -541,6 +613,45 @@ export function UseTemplateShell({
               ) : (
                 pageFields.map((f) => {
                   const label = f.prefillKey || f.label || f.type;
+                  if (
+                    f.prefillKey &&
+                    guideTarget?.id === f.id &&
+                    selected === f.id
+                  )
+                    return (
+                      <div
+                        key={f.id}
+                        data-guide-field={f.id}
+                        data-box={f.id}
+                        className="absolute z-2 bg-white outline-2 outline-sky-600"
+                        style={{
+                          left: f.x * 100 + "%",
+                          top: f.y * 100 + "%",
+                          width: f.width * 100 + "%",
+                          height: f.height * 100 + "%",
+                        }}
+                      >
+                        <textarea
+                          aria-label={"Edit " + label}
+                          className="size-full resize-none bg-white px-[2px] text-black outline-none"
+                          style={fontCss(
+                            f.textStyle ?? initialStyle("text"),
+                            page.widthPt,
+                          )}
+                          value={f.prefillValue ?? ""}
+                          maxLength={5000}
+                          disabled={isSubmitting}
+                          onChange={(event) =>
+                            commitValues((previous) =>
+                              new Map(previous).set(
+                                senderVariableKey(f.prefillKey!),
+                                event.target.value,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                    );
                   return (
                     <button
                       key={f.id}
@@ -576,7 +687,10 @@ export function UseTemplateShell({
                 })
               )}
               {!final && selectedField?.prefillKey && (
-                <FieldGuideMarker field={selectedField} />
+                <FieldGuideMarker
+                  key={guideTarget?.request}
+                  field={selectedField}
+                />
               )}
             </div>
           </div>
