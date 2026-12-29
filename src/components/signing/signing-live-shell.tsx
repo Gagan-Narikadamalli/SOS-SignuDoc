@@ -1,4 +1,5 @@
 "use client";
+import { textProblem } from "@/lib/text-rules";
 
 import {
   FieldGuide,
@@ -635,10 +636,8 @@ export function SigningLiveShell({
   const savedSignature = initialSavedSignature;
   const [hasDeclined, setHasDeclined] = useState(false);
   const [activePage, setActivePage] = useState(
-    record.currentSignerFields[0]?.page ??
-      record.visibleFields[0]?.page ??
-      record.pages[0]?.pageNumber ??
-      1,
+    // Allow review before the recipient explicitly starts guided signing.
+    record.pages[0]?.pageNumber ?? 1,
   );
   const [checkboxValues, setCheckboxValues] = useState<Record<string, boolean>>(
     {},
@@ -841,12 +840,20 @@ export function SigningLiveShell({
   );
   const overfilledCheckboxGroup =
     checkboxGroupProblem?.kind === "too_many" ? checkboxGroupProblem : null;
+  function invalidText(field: SigningCurrentField, values = textValues) {
+    return field.type === "text"
+      ? textProblem(values[field.id] ?? "", field.textStyle)
+      : null;
+  }
+  const invalidTexts = record.currentSignerFields.filter((f) => invalidText(f));
   const canFinish =
+    !invalidTexts.length &&
     remainingFields === 0 &&
     invalidNumberCount === 0 &&
     tooLongFields.length === 0 &&
     checkboxGroupProblem === null;
   const isInvalidEntry = (field: SigningCurrentField) =>
+    Boolean(invalidText(field)) ||
     hasInvalidNumber(field, textValues) ||
     (isTypedAnswerField(field) && tooLongAnswers[field.id] !== undefined) ||
     isOverfilledCheckbox(field, record.currentSignerFields, checkboxValues);
@@ -869,6 +876,7 @@ export function SigningLiveShell({
       (field) =>
         (field.required &&
           !isFieldComplete(field, record.currentSignerFields, values)) ||
+        Boolean(invalidText(field, values.textValues)) ||
         hasInvalidNumber(field, values.textValues) ||
         (isTypedAnswerField(field) && tooLongAnswers[field.id] !== undefined) ||
         isOverfilledCheckbox(
@@ -1501,7 +1509,10 @@ export function SigningLiveShell({
                 label={guidedSigning ? getFieldLabel(guidedSigning) : undefined}
                 hint={
                   guidedSigning && isTypedAnswerField(guidedSigning)
-                    ? "Enter or Tab to continue."
+                    ? guidedSigning.textStyle?.help ||
+                      (guidedSigning.textStyle?.multiline
+                        ? "Tab to continue."
+                        : "Enter or Tab to continue.")
                     : undefined
                 }
                 onComplete={
@@ -1701,6 +1712,15 @@ export function SigningLiveShell({
                     ? "All required fields complete"
                     : `${remainingFields} required field${remainingFields === 1 ? "" : "s"} remaining`}
                 </p>
+                {invalidTexts.map((f) => (
+                  <p
+                    role="alert"
+                    key={f.id}
+                    className="mt-2 text-sm font-bold text-(--danger)"
+                  >
+                    {getFieldLabel(f)} · Page {f.page} · {invalidText(f)}
+                  </p>
+                ))}
                 {invalidNumberCount > 0 ? (
                   <p
                     className="mt-1.5 text-[0.8125rem] font-semibold leading-5 text-(--danger)"
@@ -2270,20 +2290,28 @@ function CurrentSignerField({
   }
 
   if (field.type === "text") {
+    const Input = field.textStyle?.multiline ? "textarea" : "input";
+    const problem = tooLongMessage ?? textProblem(textValue, field.textStyle);
     return (
       <div
         className={`absolute z-2 overflow-hidden rounded-[0.375rem] border-2 focus-within:bg-white ${
-          tooLongMessage
+          problem
             ? "border-(--danger) bg-(--danger-soft)"
             : "border-(--accent) bg-[rgb(var(--accent-rgb)/0.07)]"
         }`}
         data-signing-field="true"
         data-guide-field={field.id}
         style={frame}
-        title={tooLongMessage ?? undefined}
+        title={
+          problem ??
+          field.textStyle?.help ??
+          (field.required ? "Required" : "Optional")
+        }
       >
-        <input
-          aria-invalid={tooLongMessage ? true : undefined}
+        <Input
+          aria-required={field.required}
+          aria-description={problem ?? field.textStyle?.help}
+          aria-invalid={problem ? true : undefined}
           aria-label={getFieldLabel(field)}
           className="h-full w-full border-none bg-transparent px-2 text-sm text-(--fg) outline-none placeholder:text-(--placeholder)"
           style={
@@ -2292,17 +2320,22 @@ function CurrentSignerField({
           id={`signing-field-${field.id}`}
           name={`signing-field-${field.id}`}
           onChange={(event) => onTextChange(event.target.value)}
-          enterKeyHint="next"
+          enterKeyHint={field.textStyle?.multiline ? "enter" : "next"}
           onKeyDown={(event) => {
             if (
               !event.nativeEvent.isComposing &&
-              (event.key === "Enter" ||
+              ((event.key === "Enter" && !field.textStyle?.multiline) ||
                 (event.key === "Tab" && !event.shiftKey)) &&
               onTextCommit(event.currentTarget.value)
             )
               event.preventDefault();
           }}
-          placeholder={showInlineLabel ? getFieldLabel(field) : ""}
+          placeholder={
+            showInlineLabel
+              ? (field.textStyle?.placeholder || getFieldLabel(field)) +
+                (field.required ? " *" : " (optional)")
+              : ""
+          }
           value={textValue}
         />
       </div>
@@ -2325,6 +2358,8 @@ function CurrentSignerField({
         <input
           aria-invalid={isInvalid ? true : undefined}
           aria-label={getFieldLabel(field)}
+          aria-required={field.required}
+          title={field.required ? "Required" : "Optional"}
           autoComplete="off"
           className="h-full w-full border-none bg-transparent px-2 text-sm text-(--fg) outline-none placeholder:text-(--placeholder)"
           style={

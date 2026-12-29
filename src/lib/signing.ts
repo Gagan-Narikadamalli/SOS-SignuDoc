@@ -1,3 +1,4 @@
+import { textProblem } from "./text-rules.ts";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 
@@ -2783,7 +2784,9 @@ function buildSignerSubmission(
       // What goes on the document is exactly what the signer entered, so a
       // number must be one and a choice must be one the sender offered.
       const entryProblem = trimmedValue
-        ? describeEntryProblem(field, trimmedValue)
+        ? ((field.type === "text"
+            ? textProblem(trimmedValue, field.textStyle)
+            : null) ?? describeEntryProblem(field, trimmedValue))
         : null;
 
       if (entryProblem) {

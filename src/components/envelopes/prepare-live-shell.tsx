@@ -122,6 +122,7 @@ import { pendingSenderFields, nextPendingField } from "@/lib/guided-fields";
 import { SenderFieldList } from "./sender-field-list";
 import { DocumentAssistant } from "./document-assistant";
 import { isNamedSenderVariable } from "@/lib/document-assistant";
+import { validationKinds } from "@/lib/text-rules";
 import { fitPrefill } from "@/lib/prefill-size";
 import { PdfPageCanvas, type PdfDocumentProxy } from "./pdf-page-canvas";
 import { getSignerPalette } from "./signer-palette";
@@ -140,7 +141,7 @@ type TemplateControls = {
   word?: boolean;
   textPages?: TextSample[][];
   preview?: boolean;
-  save: (fields: FieldPlacement[]) => Promise<void>;
+  save: (fields: FieldPlacement[], useAfter?: boolean) => Promise<void>;
   setup: (fields: FieldPlacement[]) => void;
 };
 type PrepareLiveShellProps = {
@@ -768,6 +769,11 @@ function PrepareLiveShellContent({
   );
   const [selectedFieldId, selectField] = useState<string | null>(null);
   const [pdf, setPdf] = useState<PdfDocumentProxy | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [favorites, setFavorites] = useState<FieldToolId[]>([]);
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [preset, setPreset] = useState<Partial<PrepareField>>();
+  const [savedTools, setSavedTools] = useState<Partial<PrepareField>[]>([]);
   const [toolQuery, setToolQuery] = useState("");
   const [showPages, setShowPages] = useState(false);
   function setSelectedFieldId(value: SetStateAction<string | null>) {
@@ -870,6 +876,7 @@ function PrepareLiveShellContent({
           !before ||
           !f.prefillKey ||
           (before.prefillValue === f.prefillValue &&
+            before.textStyle === f.textStyle &&
             !(
               before.textStyle?.autoSize !== true &&
               f.textStyle?.autoSize === true
@@ -1494,12 +1501,15 @@ function PrepareLiveShellContent({
     setShowGuides(true);
     setSaveError(null);
   }
-  async function saveTemplateNow() {
+  async function saveTemplateNow(useAfter = false) {
     if (!template || isContinuing || choiceProblem) return;
     setIsContinuing(true);
     setSaveError(null);
     try {
-      await template.save(buildFieldRequest(currentFieldsRef.current).fields);
+      await template.save(
+        buildFieldRequest(currentFieldsRef.current).fields,
+        useAfter,
+      );
     } catch (error) {
       setSaveError(
         error instanceof Error ? error.message : "Could not save template.",
@@ -1682,6 +1692,22 @@ function PrepareLiveShellContent({
       }
       title={record.title}
     >
+      {!preview &&
+        selectedField &&
+        fieldEditorActions &&
+        ["text", "name", "date", "number", "dropdown"].includes(
+          selectedField.type,
+        ) && (
+          <div className="sticky top-[4.5rem] z-30 hidden border-b border-(--border) bg-white px-3 py-2 shadow-sm lg:block">
+            <FieldAppearance
+              toolbar
+              key={selectedField.id}
+              field={selectedField}
+              page={activePageRecord}
+              onChange={fieldEditorActions.onFormat}
+            />
+          </div>
+        )}
       <div
         className={
           preview
@@ -1695,7 +1721,7 @@ function PrepareLiveShellContent({
         {!preview && (
           <>
             <aside className="hidden lg:block">
-              <div className="sticky top-[4.5rem] flex max-h-[calc(100vh-4.5rem)] flex-col gap-3 overflow-y-auto py-3 pl-3">
+              <div className="sticky top-[9rem] flex max-h-[calc(100vh-9rem)] flex-col gap-3 overflow-y-auto py-3 pl-3">
                 {!isTemplate && (
                   <>
                     {fields.some((f) => f.prefillKey) && (
@@ -1770,7 +1796,24 @@ function PrepareLiveShellContent({
                   )}
                 </section>{" "}
                 <section className="panel space-y-3 rounded-[1.25rem] p-3">
-                  <p className="section-eyebrow px-1">Fields</p>
+                  <div className="segmented flex text-xs">
+                    {["All fields", "Favorites"].map((label, i) => (
+                      <button
+                        type="button"
+                        className="segmented-item flex-1"
+                        aria-pressed={onlyFavorites === !!i}
+                        key={label}
+                        onClick={() => setOnlyFavorites(!!i)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {onlyFavorites && !favorites.length && (
+                    <p className="text-xs">
+                      Star a tool in All fields to keep it here while editing.
+                    </p>
+                  )}
                   <input
                     type="search"
                     className="field-input"
@@ -1781,26 +1824,144 @@ function PrepareLiveShellContent({
                   />
                   <div className="grid grid-cols-2 gap-1.5">
                     {fieldTools
-                      .filter((t) =>
-                        t.label
-                          .toLowerCase()
-                          .includes(toolQuery.trim().toLowerCase()),
+                      .filter(
+                        (t) =>
+                          (!onlyFavorites || favorites.includes(t.id)) &&
+                          t.label
+                            .toLowerCase()
+                            .includes(toolQuery.trim().toLowerCase()),
                       )
                       .map((tool) => (
-                        <FieldToolButton
-                          isActive={armedTool === tool.id}
+                        <div
                           key={tool.id}
-                          onSelect={() =>
-                            handleToolSelect(
-                              tool.id,
-                              setArmedTool,
-                              setSelectedFieldId,
-                              setIsMobileToolsOpen,
-                            )
+                          className={
+                            "relative grid " +
+                            (tool.id === "sender-prefill" ? "col-span-2" : "")
                           }
-                          tool={tool}
-                        />
+                        >
+                          <FieldToolButton
+                            isActive={armedTool === tool.id && !preset}
+                            onSelect={() => {
+                              setPreset(undefined);
+                              handleToolSelect(
+                                tool.id,
+                                setArmedTool,
+                                setSelectedFieldId,
+                                setIsMobileToolsOpen,
+                              );
+                            }}
+                            tool={tool}
+                          />
+                          <button
+                            type="button"
+                            aria-pressed={favorites.includes(tool.id)}
+                            aria-label={"Favorite " + tool.label}
+                            className="absolute right-0 top-0 cursor-pointer px-0.5 text-[11px] text-amber-600"
+                            onClick={() =>
+                              setFavorites((prev) =>
+                                prev.includes(tool.id)
+                                  ? prev.filter((id) => id !== tool.id)
+                                  : [...prev, tool.id],
+                              )
+                            }
+                          >
+                            {favorites.includes(tool.id) ? "★" : "☆"}
+                          </button>
+                        </div>
                       ))}
+                    {!onlyFavorites && (
+                      <details
+                        open={!!toolQuery}
+                        className="col-span-2 text-xs"
+                      >
+                        <summary className="cursor-pointer py-2 font-bold">
+                          More text fields
+                        </summary>
+                        <div className="grid grid-cols-2 gap-1">
+                          {[
+                            ...[
+                              "Full name",
+                              "First name",
+                              "Last name",
+                              "Email",
+                              "Phone",
+                              "Currency",
+                              "Percentage",
+                              "Date",
+                              "Address",
+                              "ZIP code",
+                              "Company",
+                              "Job title",
+                              "Multiline",
+                            ].map((label) => ({
+                              label,
+                              textStyle: {
+                                ...initialStyle("text"),
+                                validation:
+                                  validationKinds.find((k) => k === label) ??
+                                  "None",
+                                multiline: label === "Multiline",
+                              },
+                              required: false,
+                            })),
+                            ...savedTools,
+                          ]
+                            .filter((t) =>
+                              t.label
+                                ?.toLowerCase()
+                                .includes(toolQuery.toLowerCase().trim()),
+                            )
+                            .map((t, i) => (
+                              <button
+                                type="button"
+                                key={i}
+                                className={
+                                  "rounded-md p-2 text-left " +
+                                  (armedTool === "text" &&
+                                  preset?.label === t.label
+                                    ? "bg-sky-100"
+                                    : "bg-(--surface)")
+                                }
+                                onClick={() => {
+                                  setSelectedFieldId(null);
+                                  setPreset(t);
+                                  setArmedTool("text");
+                                }}
+                              >
+                                {t.label}
+                              </button>
+                            ))}
+                        </div>
+                        {selectedField?.type === "text" &&
+                          !selectedField.prefillKey && (
+                            <button
+                              type="button"
+                              className="btn-quiet"
+                              onClick={() => {
+                                const {
+                                  textStyle,
+                                  width,
+                                  height,
+                                  required,
+                                  label,
+                                } = selectedField;
+                                setSavedTools((v) => [
+                                  ...v,
+                                  {
+                                    textStyle,
+                                    width,
+                                    height,
+                                    required,
+                                    label: label || "Custom " + (v.length + 1),
+                                  },
+                                ]);
+                              }}
+                            >
+                              Save custom field for this session
+                            </button>
+                          )}
+                      </details>
+                    )}
                   </div>
                 </section>
                 {isTemplate && (
@@ -1860,6 +2021,13 @@ function PrepareLiveShellContent({
                   Save and close
                 </Button>
               )}
+              <Button
+                variant="secondary"
+                disabled={isContinuing || !!choiceProblem}
+                onClick={() => void saveTemplateNow(true)}
+              >
+                Save and use
+              </Button>
               {preview && template.preview && (
                 <a
                   className="btn-quiet"
@@ -1878,6 +2046,56 @@ function PrepareLiveShellContent({
                   Use saved template
                 </a>
               )}
+            </div>
+          )}
+          {preview && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn-quiet"
+                aria-pressed={showGuides}
+                onClick={() => setShowGuides(true)}
+              >
+                Field preview
+              </button>
+              <button
+                type="button"
+                className="btn-quiet"
+                aria-pressed={!showGuides}
+                onClick={() => setShowGuides(false)}
+              >
+                Final PDF preview
+              </button>
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={downloading}
+                onClick={async () => {
+                  const url = isTemplate ? record.pdfUrl : preferredDocumentUrl;
+                  if (!url) return;
+                  setDownloading(true);
+                  try {
+                    const { downloadPreview } =
+                      await import("./download-preview");
+                    await downloadPreview(
+                      url,
+                      record.title,
+                      record.pages,
+                      previewFields,
+                    );
+                  } catch (err) {
+                    window.alert(
+                      err instanceof Error
+                        ? err.message
+                        : "Preview unavailable.",
+                    );
+                  } finally {
+                    setDownloading(false);
+                  }
+                }}
+              >
+                {downloading ? "Preparing…" : "Download unsigned PDF"}
+              </button>
             </div>
           )}
           {template && saveError && (
@@ -1993,6 +2211,52 @@ function PrepareLiveShellContent({
                   onReset={() => setZoomLevel(DEFAULT_DOCUMENT_ZOOM_LEVEL)}
                   zoomLevel={zoomLevel}
                 />
+                <select
+                  className="min-w-0 max-w-20 text-xs"
+                  aria-label="Page display"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value === "screen") {
+                      if (document.fullscreenElement)
+                        void document.exitFullscreen();
+                      else if (!document.fullscreenEnabled)
+                        window.alert("Full screen is unavailable.");
+                      else
+                        void document.documentElement
+                          .requestFullscreen()
+                          .catch(() =>
+                            window.alert("Full screen is unavailable."),
+                          );
+                      return;
+                    }
+                    const width = Math.max(
+                      1,
+                      (paperGridRef.current?.clientWidth ?? 800) - 48,
+                    );
+                    setZoomLevel(
+                      e.target.value === "page"
+                        ? clampDocumentZoomLevel(
+                            Math.min(
+                              1,
+                              ((window.innerHeight - 210) *
+                                activePageRecord.widthPt) /
+                                (activePageRecord.heightPt * width),
+                            ),
+                          )
+                        : 1,
+                    );
+                    requestAnimationFrame(() =>
+                      paperGridRef.current?.scrollIntoView({ block: "center" }),
+                    );
+                  }}
+                >
+                  <option value="" disabled>
+                    View
+                  </option>
+                  <option value="width">Fit width</option>
+                  <option value="page">Fit page</option>
+                  {<option value="screen">Full screen</option>}
+                </select>
               </div>
 
               <div className="flex items-center justify-center gap-3">
@@ -2359,6 +2623,7 @@ function PrepareLiveShellContent({
                             setArmedTool,
                             setFields,
                             setSelectedFieldId,
+                            armedTool === "text" ? preset : undefined,
                           )
                         }
                         type="button"
@@ -2613,7 +2878,7 @@ function PrepareLiveShellContent({
               className={
                 preview
                   ? ""
-                  : "lg:sticky lg:top-[4.5rem] lg:flex lg:h-[calc(100dvh-4.5rem)] lg:min-h-0 lg:flex-col lg:gap-3 lg:py-3 lg:pr-3"
+                  : "lg:sticky lg:top-[9rem] lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:gap-3 lg:py-3 lg:pr-3"
               }
             >
               {!isTemplate && record.status === "draft" && (
@@ -3159,6 +3424,41 @@ function FieldEditor({
       </div>
 
       <div className="mt-4 space-y-4">
+        {isOptionalField ? (
+          <div>
+            <p className="px-1 text-[0.8125rem] font-semibold text-(--secondary)">
+              {field.type === "radio" ? "Required (whole group)" : "Required"}
+            </p>
+            <div className="segmented mt-2 flex w-full">
+              {[
+                {
+                  label: "Required",
+                  value: true,
+                },
+                {
+                  label: "Optional",
+                  value: false,
+                },
+              ].map((option) => (
+                <button
+                  aria-pressed={field.required === option.value}
+                  className="segmented-item flex-1"
+                  key={option.label}
+                  onClick={() => onSetRequired(option.value)}
+                  type="button"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {field.type === "signature" && (
+          <p className="rounded-lg bg-indigo-50 p-2 text-sm font-semibold text-indigo-900">
+            Signature · Always required
+          </p>
+        )}
         {field.type === "text" ? (
           <div className="rounded-xl border border-sky-200 p-3">
             <p className="text-sm font-bold">Who fills this field?</p>
@@ -3521,36 +3821,6 @@ function FieldEditor({
           </div>
         ) : null}
 
-        {isOptionalField ? (
-          <div>
-            <p className="px-1 text-[0.8125rem] font-semibold text-(--secondary)">
-              {field.type === "radio" ? "Required (whole group)" : "Required"}
-            </p>
-            <div className="segmented mt-2 flex w-full">
-              {[
-                {
-                  label: "Required",
-                  value: true,
-                },
-                {
-                  label: "Optional",
-                  value: false,
-                },
-              ].map((option) => (
-                <button
-                  aria-pressed={field.required === option.value}
-                  className="segmented-item flex-1"
-                  key={option.label}
-                  onClick={() => onSetRequired(option.value)}
-                  type="button"
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
         <Button
           className="w-full bg-(--danger-soft) text-(--danger) hover:bg-[#fbd9d6]"
           onClick={onDelete}
@@ -3584,6 +3854,7 @@ function placeField(
   setArmedTool: Dispatch<SetStateAction<FieldToolId | null>>,
   setFields: Dispatch<SetStateAction<PrepareField[]>>,
   setSelectedFieldId: Dispatch<SetStateAction<string | null>>,
+  preset?: Partial<PrepareField>,
 ) {
   const pageRect = event.currentTarget.getBoundingClientRect();
   const tool = getToolById(armedTool);
@@ -3623,6 +3894,13 @@ function placeField(
         : true,
     signerId: selectedSignerId,
     type: tool.type,
+    ...(preset
+      ? {
+          ...preset,
+          width: Math.min(preset.width ?? nextRect.width, 1 - nextRect.x),
+          height: Math.min(preset.height ?? nextRect.height, 1 - nextRect.y),
+        }
+      : {}),
   };
 
   const placed =

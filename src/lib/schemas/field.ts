@@ -1,3 +1,4 @@
+import { validationKinds } from "../text-rules.ts";
 import { documentFonts } from "../document-fonts.ts";
 import { z } from "zod";
 
@@ -53,9 +54,19 @@ const MAX_DRAWN_SIGNATURE_DATA_URL_LENGTH =
 
 export const fieldTextStyleSchema = z.object({
   font: z.enum(documentFonts),
-  size: z.number().min(6).max(72),
+  size: z.number().min(1).max(200),
+  validation: z.enum(validationKinds).optional(),
+  placeholder: z.string().max(120).optional(),
+  help: z.string().max(300).optional(),
+  multiline: z.boolean().optional(),
+  mask: z.string().max(100).optional(),
+  minChars: z.number().int().min(0).max(5000).optional(),
+  maxChars: z.number().int().min(1).max(5000).optional(),
   matchDocument: z.boolean().optional(),
   autoSize: z.boolean().optional(),
+  resizeMode: z
+    .enum(["automatic", "fixed", "wrap", "shrink", "vertical"])
+    .optional(),
   bold: z.boolean(),
   italic: z.boolean(),
   underline: z.boolean().optional(),
@@ -68,7 +79,7 @@ export const fieldTextStyleSchema = z.object({
     .string()
     .regex(/^#[a-fA-F0-9]{6}$/)
     .optional(),
-  align: z.enum(["left", "center", "right"]),
+  align: z.enum(["left", "center", "right", "justify"]),
 });
 export type FieldTextStyle = z.infer<typeof fieldTextStyleSchema>;
 

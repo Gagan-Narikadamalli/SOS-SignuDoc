@@ -36,6 +36,14 @@ type BundledFont = (typeof bundledFonts)[number];
 // installed on the sender's machine when stamping a signed field.
 export const alternatives = {
   Arial: "Arimo",
+  "Arial Narrow": "Arimo",
+  "Arial Black": "Arimo",
+  "Calibri Light": "Carlito",
+  "Aptos Display": "Source Sans 3",
+  "Century Gothic": "Montserrat",
+  "Book Antiqua": "Lora",
+  "Palatino Linotype": "Lora",
+  "Segoe UI": "Source Sans 3",
   "Times New Roman": "Tinos",
   "Courier New": "Cousine",
   Calibri: "Carlito",

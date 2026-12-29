@@ -370,7 +370,7 @@ export function TemplateDesigner({
     };
   }, [editing, existing, file, name, roles, workingFields]);
 
-  async function save(fields: FieldPlacement[]) {
+  async function save(fields: FieldPlacement[], useAfter = false) {
     const design = {
       roles,
       fields,
@@ -402,7 +402,11 @@ export function TemplateDesigner({
       throw new Error(
         result?.error ?? "Could not save this template. Please retry.",
       );
-    router.replace("/templates");
+    router.replace(
+      useAfter
+        ? "/templates/" + encodeURIComponent(result.id) + "/use"
+        : "/templates",
+    );
     router.refresh();
   }
 

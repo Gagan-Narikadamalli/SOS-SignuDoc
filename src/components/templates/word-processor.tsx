@@ -224,7 +224,8 @@ export async function savedWordTextPages(
       ...layout(options),
       mode: EditorMode.PRINT,
       locale: "en",
-      maxSize: 96,
+      minSize: 1,
+      maxSize: 267,
       scale: 1,
     });
     return wordTextPages(editor.command, count);
@@ -275,7 +276,8 @@ async function makeDocument(
         ...layout(options),
         mode: EditorMode.PRINT,
         locale: "en",
-        maxSize: 96,
+        minSize: 1,
+        maxSize: 267,
         scale: 1,
       });
     }
@@ -504,7 +506,8 @@ function WordEditor({
         pageNumber: { disabled: true, font: "Arial", size: 14 },
         ...(saved ? layout(saved.options) : {}),
         locale: "en",
-        maxSize: 96,
+        minSize: 1,
+        maxSize: 267,
         scrollContainerSelector: "#document-scroll",
         scale: Math.min(
           1,
@@ -722,7 +725,7 @@ function WordEditor({
     );
   }
   const divider = <span className={styles.divider} />;
-  const pt = Math.round((style?.size ?? 16) * 0.75);
+  const pt = Math.round((style?.size ?? 16) * 75) / 100;
   const font = style?.font || c?.getOptions().defaultFont || "Arial";
   return (
     <main className={styles.writer}>
@@ -953,21 +956,38 @@ function WordEditor({
                     });
                   }}
                 />
-                <select
+                <input
                   aria-label="Font size in points"
-                  value={pt}
-                  onChange={(e) => {
+                  type="number"
+                  key={pt}
+                  min={1}
+                  max={200}
+                  step={0.5}
+                  className="w-20"
+                  list="word-point-sizes"
+                  defaultValue={pt}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  onBlur={(e) => {
+                    const v = Math.max(
+                      1,
+                      Math.min(200, Number(e.target.value) || pt),
+                    );
+                    e.target.value = String(v);
+                    if (v === pt) return;
                     restorePosition();
-                    c.executeSize(Math.round((Number(e.target.value) * 4) / 3));
+                    c.executeSize((v * 4) / 3);
                     resumeTyping();
                   }}
-                >
-                  {[...new Set([...sizes, pt])]
+                />
+                <datalist id="word-point-sizes">
+                  {[...sizes, 10.5, 11.5, 12.5, 13.5]
                     .sort((a, b) => a - b)
                     .map((v) => (
-                      <option key={v}>{v}</option>
+                      <option key={v} value={v} />
                     ))}
-                </select>
+                </datalist>
                 {tool("Bold", () => c.executeBold(), <Bold />, style?.bold)}
                 {tool(
                   "Italic",

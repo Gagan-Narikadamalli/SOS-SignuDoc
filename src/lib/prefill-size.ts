@@ -83,7 +83,12 @@ export function fitPrefill<T extends FieldPlacement>(
     ...value.split(/\r?\n/).map((s) => widthOf(s, style)),
   );
   const padding = Math.max(2, lineBox * 0.12);
-  const width = Math.min(room, Math.max(20, longest + padding * 2 + 3));
+  const preserveWidth =
+    style.resizeMode === "vertical" || style.resizeMode === "wrap";
+  const width = Math.min(
+    room,
+    preserveWidth ? field.width * w : Math.max(20, longest + padding * 2 + 3),
+  );
   for (const rect of obstacles) {
     if (
       rect.y > top + lineBox - 1 &&
@@ -115,9 +120,11 @@ export function fitPrefill<T extends FieldPlacement>(
   }
   const height = Math.min(
     below,
-    rows === 1
-      ? lineBox
-      : Math.max(lineBox, (style.size + (rows - 1) * line + 2) / 0.76),
+    style.resizeMode === "vertical"
+      ? Math.max(field.height * h, (rows * line + 2) / 0.76)
+      : rows === 1
+        ? lineBox
+        : Math.max(lineBox, (style.size + (rows - 1) * line + 2) / 0.76),
   );
   if (height < 1) return field;
   return { ...field, width: width / w, height: height / h };

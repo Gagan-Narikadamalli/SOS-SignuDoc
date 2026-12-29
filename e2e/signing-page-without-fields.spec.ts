@@ -35,7 +35,7 @@ test("a page with no fields for the signer stays readable", async ({
     await expect(page).toHaveURL(/\/prepare$/);
 
     await page.getByRole("button", { name: "Next page" }).click();
-    await expect(page.getByText("Page 2 of 2")).toBeVisible();
+    await expect(page.getByText("Page 2 of 2").first()).toBeVisible();
     await page.getByRole("button", { exact: true, name: "Signature" }).click();
 
     const placementTarget = page.getByLabel("Place Signature on page 2");
@@ -80,12 +80,14 @@ test("a page with no fields for the signer stays readable", async ({
     await consent.getByRole("button", { name: "Agree and continue" }).click();
     await expect(consent).toBeHidden();
 
-    // The page opens on the signer's field.
-    await expect(signerPage.getByText("Page 2 of 2")).toBeVisible();
+    // Read first, then explicitly start the guide.
+    await expect(signerPage.getByText("Page 1 of 2").first()).toBeVisible();
+    await signerPage.getByRole("button", { name: "Start signing" }).click();
+    await expect(signerPage.getByText("Page 2 of 2").first()).toBeVisible();
     await expect(signerPage.getByText("Current signer view")).toBeVisible();
 
     await signerPage.getByRole("button", { name: "Previous page" }).click();
-    await expect(signerPage.getByText("Page 1 of 2")).toBeVisible();
+    await expect(signerPage.getByText("Page 1 of 2").first()).toBeVisible();
     await expect(signerPage.getByText("No fields on this page")).toBeVisible();
     await expect(
       signerPage.getByText("No signer fields on this page"),

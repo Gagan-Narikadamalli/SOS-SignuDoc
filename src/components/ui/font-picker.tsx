@@ -48,7 +48,7 @@ export function FontPicker({
     return (
       <optgroup label={label}>
         {filtered.map((f) => (
-          <option key={f} value={f}>
+          <option key={f} value={f} style={{ fontFamily: documentFontCss(f) }}>
             {description(f)}
           </option>
         ))}

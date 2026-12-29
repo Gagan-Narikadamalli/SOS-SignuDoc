@@ -917,7 +917,15 @@ async function drawFieldValue(
         (field.type === "date" || field.type === "name" ? "center" : "left");
 
       layout.lines.forEach((line, index) => {
-        const lineWidth = font.widthOfTextAtSize(line, size);
+        const natural = font.widthOfTextAtSize(line, size);
+        const words = line.trim().split(/\s+/u);
+        const spread =
+          align === "justify" &&
+          index < layout.lines.length - 1 &&
+          words.length > 1;
+        const lineWidth = spread
+          ? Math.max(natural, rect.widthPt - 2 * box.padding)
+          : natural;
 
         const x =
           align === "right"
@@ -940,7 +948,17 @@ async function drawFieldValue(
             color: fieldColor(style.highlight),
           });
         }
-        font.drawText(page, line, { x, y, size, color });
+        if (spread) {
+          const widths = words.map((w) => font.widthOfTextAtSize(w, size));
+          const gap =
+            (lineWidth - widths.reduce((a, b) => a + b, 0)) /
+            (words.length - 1);
+          let cursor = x;
+          words.forEach((word, i) => {
+            font.drawText(page, word, { x: cursor, y, size, color });
+            cursor += widths[i]! + gap;
+          });
+        } else font.drawText(page, line, { x, y, size, color });
         for (const offset of [
           style?.underline ? -0.12 : null,
           style?.strike ? 0.29 : null,

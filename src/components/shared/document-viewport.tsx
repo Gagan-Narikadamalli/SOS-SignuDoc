@@ -15,8 +15,8 @@ export const DEFAULT_DOCUMENT_ZOOM_LEVEL = 1;
 export const DOCUMENT_ZOOM_STEP = 0.1;
 
 const DOCUMENT_PAN_THRESHOLD_PX = 6;
-const MAX_DOCUMENT_ZOOM_LEVEL = 2;
-const MIN_DOCUMENT_ZOOM_LEVEL = 0.6;
+const MAX_DOCUMENT_ZOOM_LEVEL = 4;
+const MIN_DOCUMENT_ZOOM_LEVEL = 0.25;
 
 function roundNormalized(value: number) {
   return Math.round(value * 1_000_000) / 1_000_000;

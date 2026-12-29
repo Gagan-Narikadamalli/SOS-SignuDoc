@@ -18,7 +18,7 @@ export function face(
   return {
     font:
       bundledFamily(font) ?? documentFonts.find((f) => f === font) ?? "Arimo",
-    size: Math.min(72, Math.max(6, Math.round(size * 100) / 100)),
+    size: Math.min(200, Math.max(1, Math.round(size * 100) / 100)),
     color:
       run.color && /^#[0-9a-f]{6}$/i.test(run.color) ? run.color : undefined,
     bold: !!run.bold,
