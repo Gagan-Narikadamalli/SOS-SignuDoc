@@ -17,6 +17,7 @@ import {
   XCircle,
   Ban,
   FilePenLine,
+  Folder,
 } from "lucide-react";
 import Link from "next/link";
 import type { ChangeEventHandler, ReactNode } from "react";
@@ -171,6 +172,7 @@ const statusPillClasses: Record<EnvelopeStatus, string> = {
 
 type DashboardDocumentsHeaderProps = {
   interactive?: boolean;
+  folderAction?: ReactNode;
   /** Shown when there is more than one view to choose from. */
   view?: DashboardView;
   /** The views this person can choose from. */
@@ -222,6 +224,7 @@ type ErrorBannerProps = {
 
 export function DashboardDocumentsHeader({
   interactive = true,
+  folderAction,
   view,
   views = [],
 }: DashboardDocumentsHeaderProps) {
@@ -241,7 +244,10 @@ export function DashboardDocumentsHeader({
       <PageHeader
         action={
           interactive ? (
-            <ShellButton href="/envelopes/new">{label}</ShellButton>
+            <div className="flex flex-wrap items-center gap-2">
+              {folderAction}
+              <ShellButton href="/envelopes/new">{label}</ShellButton>
+            </div>
           ) : (
             <StaticShellButton>{label}</StaticShellButton>
           )
@@ -639,6 +645,9 @@ function EnvelopeGrid({
             )}
             <EnvelopeCard
               envelope={envelope}
+              folderName={
+                manager?.folders.find((f) => f.id === envelope.folderId)?.name
+              }
               interactive={interactive}
               list={list}
             />
@@ -731,10 +740,12 @@ function EnvelopeActions({
 
 function EnvelopeCard({
   envelope,
+  folderName,
   interactive,
   list,
 }: {
   envelope: DashboardEnvelopeListItem;
+  folderName?: string;
   interactive: boolean;
   list: boolean;
 }) {
@@ -775,6 +786,15 @@ function EnvelopeCard({
         {envelope.contextLine}
         {envelope.location ? " · " + envelope.location : ""}
       </span>
+      {folderName && (
+        <span
+          className="flex min-w-0 items-center gap-1 text-xs text-(--secondary)"
+          title={folderName}
+        >
+          <Folder aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="truncate">{folderName}</span>
+        </span>
+      )}
     </span>
   );
   const content = list ? (

@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import { before, after, test } from "node:test";
 import type pg from "pg";
 import { openTestDatabase } from "./db/test-database.ts";
-import { changeLibrary, listLibraryFolders } from "./document-library.ts";
+import {
+  changeLibrary,
+  libraryActionSchema,
+  listLibraryFolders,
+} from "./document-library.ts";
 import {
   listEnvelopesForUser,
   listAllEnvelopesForAdmin,
@@ -108,6 +112,123 @@ test("folders isolate access and moves are atomic", async () => {
     1,
   );
   assert.deepEqual(await listLibraryFolders(other, db), []);
+});
+test("creating a named folder and moving documents or templates is atomic", async () => {
+  const newFolder = await changeLibrary(
+    owner,
+    libraryActionSchema.parse({
+      action: "moveToNewFolder",
+      kind: "document",
+      ids: [draft, sent, draft],
+      name: "  Offer Letters  ",
+    }),
+    db,
+  );
+  assert.ok("count" in newFolder);
+  assert.equal(newFolder.count, 2);
+  assert.ok(newFolder.id);
+  assert.ok(
+    (await listLibraryFolders(owner, db)).some(
+      (f) => f.id === newFolder.id && f.name === "Offer Letters",
+    ),
+  );
+  assert.equal(
+    (await listEnvelopesForUser(owner, { folder: newFolder.id }, db)).envelopes
+      .length,
+    2,
+  );
+  await assert.rejects(
+    changeLibrary(
+      owner,
+      {
+        action: "moveToNewFolder",
+        kind: "template",
+        ids: [template],
+        name: "oFFER lETTERS",
+      },
+      db,
+    ),
+    /already exists/i,
+  );
+  await assert.rejects(
+    changeLibrary(
+      owner,
+      {
+        action: "moveToNewFolder",
+        kind: "document",
+        ids: [draft, randomUUID()],
+        name: "Rollback folder",
+      },
+      db,
+    ),
+    /unavailable/i,
+  );
+  await assert.rejects(
+    changeLibrary(
+      other,
+      {
+        action: "moveToNewFolder",
+        kind: "document",
+        ids: [draft],
+        name: "Foreign folder",
+      },
+      db,
+    ),
+    /unavailable/i,
+  );
+  assert.ok(
+    !(await listLibraryFolders(owner, db)).some(
+      (f) => f.name === "Rollback folder",
+    ),
+  );
+  assert.deepEqual(await listLibraryFolders(other, db), []);
+  assert.equal(
+    (await listEnvelopesForUser(owner, { folder: newFolder.id }, db)).envelopes
+      .length,
+    2,
+  );
+
+  const templateFolder = await changeLibrary(
+    owner,
+    {
+      action: "moveToNewFolder",
+      kind: "template",
+      ids: [template],
+      name: "Templates",
+    },
+    db,
+  );
+  assert.ok("count" in templateFolder);
+  assert.equal(templateFolder.count, 1);
+  assert.equal(
+    (
+      await listTemplatesForUser(owner, db, {
+        library: "active",
+        folder: templateFolder.id,
+      })
+    ).length,
+    1,
+  );
+  await changeLibrary(
+    owner,
+    { action: "move", kind: "document", ids: [draft, sent], folderId: folder },
+    db,
+  );
+  await changeLibrary(
+    owner,
+    { action: "move", kind: "template", ids: [template], folderId: folder },
+    db,
+  );
+  await changeLibrary(
+    owner,
+    { action: "deleteFolder", folderId: newFolder.id },
+    db,
+  );
+  await changeLibrary(
+    owner,
+    { action: "deleteFolder", folderId: templateFolder.id! },
+    db,
+  );
 });
 test("draft trash is recoverable; sent and foreign items cannot be trashed", async () => {
   await assert.rejects(

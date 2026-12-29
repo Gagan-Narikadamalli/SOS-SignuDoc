@@ -9,9 +9,11 @@ import {
   Pencil,
   Ellipsis,
   Send,
+  Folder,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
+  CreateFolderButton,
   LibraryControls,
   LibraryMenuItems,
   useLibraryManager,
@@ -153,10 +155,13 @@ export function TemplatesShell({
         description={pageDescription}
         title="Templates"
         action={
-          <ShellButton href="/templates/new">
-            <Plus className="size-4" />
-            Create template
-          </ShellButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <CreateFolderButton manager={manager} />
+            <ShellButton href="/templates/new">
+              <Plus className="size-4" />
+              Create template
+            </ShellButton>
+          </div>
         }
       />
 
@@ -288,6 +293,20 @@ export function TemplatesShell({
                       {template.pageCountLabel} · {template.fieldCountLabel} ·
                       Saved {template.createdAtLabel}
                     </p>
+                    {folders.find((f) => f.id === template.folderId)?.name && (
+                      <p className="flex min-w-0 items-center gap-1 text-xs text-(--secondary)">
+                        <Folder
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0"
+                        />
+                        <span className="truncate">
+                          {
+                            folders.find((f) => f.id === template.folderId)
+                              ?.name
+                          }
+                        </span>
+                      </p>
+                    )}
                     <ul
                       aria-label={`Signers in ${template.name}`}
                       className="flex flex-wrap gap-2"

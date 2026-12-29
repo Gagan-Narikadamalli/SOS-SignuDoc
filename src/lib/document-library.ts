@@ -21,6 +21,10 @@ export const libraryActionSchema = z.discriminatedUnion("action", [
   item.extend({ action: z.literal("favorite"), value: z.boolean() }),
   item.extend({ action: z.literal("move"), folderId: identifier.nullable() }),
   item.extend({
+    action: z.literal("moveToNewFolder"),
+    name: z.string().trim().min(1).max(100),
+  }),
+  item.extend({
     action: z.literal("rename"),
     name: z.string().trim().min(1).max(160),
   }),
@@ -64,15 +68,18 @@ export async function changeLibrary(
   db: DbPool = getDb(),
 ) {
   return withTransaction(async (tx) => {
-    if (input.action === "createFolder") {
+    async function createFolder(name: string) {
       const id = randomUUID();
       const r = await tx.query(
         "INSERT INTO library_folders(id,user_id,name) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id",
-        [id, userId, input.name],
+        [id, userId, name],
       );
       if (!r.rowCount)
         throw new LibraryError("A folder with that name already exists.");
-      return { id };
+      return id;
+    }
+    if (input.action === "createFolder") {
+      return { id: await createFolder(input.name) };
     }
     if (input.action === "renameFolder") {
       try {
@@ -115,6 +122,7 @@ export async function changeLibrary(
     const values: unknown[] = [userId, ids];
     let update = "",
       condition = "";
+    let newFolderId: string | undefined;
     switch (input.action) {
       case "trash":
         update = "library_state='trash'";
@@ -148,6 +156,14 @@ export async function changeLibrary(
         values.push(input.folderId);
         condition = " AND library_state<>'trash'";
         break;
+      case "moveToNewFolder":
+        // Create and file the whole selection in the same transaction.
+        // A missing or unauthorized item rolls back the new folder too.
+        newFolderId = await createFolder(input.name);
+        update = "folder_id=$3";
+        values.push(newFolderId);
+        condition = " AND library_state<>'trash'";
+        break;
       case "rename":
         if (ids.length !== 1)
           throw new LibraryError("Select one item to rename.", 400);
@@ -179,6 +195,6 @@ export async function changeLibrary(
           ? "Only your drafts can be moved to Trash. Void an active signing request or archive a finished document."
           : "Some selected items are unavailable for this action.",
       );
-    return { count: ids.length };
+    return { count: ids.length, ...(newFolderId ? { id: newFolderId } : {}) };
   }, db);
 }

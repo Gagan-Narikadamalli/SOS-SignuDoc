@@ -2,6 +2,7 @@
 
 import {
   Archive,
+  Folder,
   FolderInput,
   FolderPlus,
   Star,
@@ -47,6 +48,7 @@ type DialogMode =
   | "rename"
   | "properties"
   | "move"
+  | "moveToNewFolder"
   | "createFolder"
   | "renameFolder"
   | "deleteFolder";
@@ -112,12 +114,22 @@ export function useLibraryManager(
         throw new Error(result?.error ?? "Unable to update the library.");
       setDialog(undefined);
       setSelected([]);
+      const destination =
+        action.action === "move"
+          ? (folders.find((f) => f.id === action.folderId)?.name ?? "Unfiled")
+          : action.action === "moveToNewFolder"
+            ? action.name.trim()
+            : null;
       setMessage(
-        action.action === "trash"
-          ? "Moved to Trash."
-          : action.action === "restore"
-            ? "Restored."
-            : "Changes saved.",
+        action.action === "move" || action.action === "moveToNewFolder"
+          ? `Moved ${action.ids.length} ${kind}${action.ids.length === 1 ? "" : "s"} to “${destination}”.`
+          : action.action === "createFolder"
+            ? `Folder “${action.name.trim()}” created.`
+            : action.action === "trash"
+              ? "Moved to Trash."
+              : action.action === "restore"
+                ? "Restored."
+                : "Changes saved.",
       );
       if (action.action === "deleteFolder") {
         const url = new URL(window.location.href);
@@ -216,6 +228,8 @@ export function useLibraryManager(
         });
       case "move":
         return perform({ action: "move", kind, ids, folderId: value || null });
+      case "moveToNewFolder":
+        return perform({ action: "moveToNewFolder", kind, ids, name: value });
       case "createFolder":
         return perform({ action: "createFolder", name: value });
       case "renameFolder":
@@ -257,6 +271,20 @@ export function useLibraryManager(
 }
 export type LibraryManager = ReturnType<typeof useLibraryManager>;
 
+/** Keep creation visible in the page header, even when there are no folders. */
+export function CreateFolderButton({ manager }: { manager: LibraryManager }) {
+  return (
+    <ShellButton
+      variant="secondary"
+      disabled={manager.busy}
+      onClick={() => manager.open("createFolder")}
+    >
+      <FolderPlus aria-hidden="true" className="size-4" />
+      Create folder
+    </ShellButton>
+  );
+}
+
 export function LibraryControls({
   manager: m,
   view,
@@ -292,29 +320,25 @@ export function LibraryControls({
             </button>
           ))}
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Filter by folder"
-            className="field-input w-auto max-w-48"
-            value={folder}
-            onChange={(e) => onNavigate(view, e.target.value)}
-          >
-            <option value="">All folders</option>
-            <option value="unfiled">Unfiled</option>
-            {m.folders.map((f) => (
-              <option value={f.id} key={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="btn-quiet"
-            onClick={() => m.open("createFolder")}
-          >
-            <FolderPlus className="size-4" />
-            New folder
-          </button>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+          <label className="flex min-w-0 items-center gap-2 text-xs font-semibold text-(--secondary)">
+            <Folder aria-hidden="true" className="size-4 shrink-0" />
+            Folders
+            <select
+              aria-label="Filter by folder"
+              className="field-input w-auto min-w-0 max-w-44 sm:max-w-56"
+              value={folder}
+              onChange={(e) => onNavigate(view, e.target.value)}
+            >
+              <option value="">All folders</option>
+              <option value="unfiled">Unfiled</option>
+              {m.folders.map((f) => (
+                <option value={f.id} key={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </label>
           {current && (
             <>
               <button
@@ -433,15 +457,25 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
   const title = {
     trash: "Move to Trash?",
     move: "Move to folder",
+    moveToNewFolder: "Create folder and move",
     rename: "Rename " + m.kind,
     properties: "Document properties",
     createFolder: "Create folder",
     renameFolder: "Rename folder",
     deleteFolder: "Delete folder?",
   }[pending.mode];
-  const needsText = ["rename", "createFolder", "renameFolder"].includes(
-    pending.mode,
-  );
+  const needsText = [
+    "rename",
+    "createFolder",
+    "renameFolder",
+    "moveToNewFolder",
+  ].includes(pending.mode);
+  const folderName = [
+    "createFolder",
+    "renameFolder",
+    "moveToNewFolder",
+  ].includes(pending.mode);
+  const moving = pending.mode === "move" || pending.mode === "moveToNewFolder";
   const names =
     pending.items.length === 1
       ? "“" + pending.items[0]!.name + "”"
@@ -464,11 +498,13 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
                 ? "“" +
                   pending.folder?.name +
                   "” will be removed. Its contents will move to Unfiled."
-                : pending.mode === "move"
+                : moving
                   ? "Choose a destination for " + names + "."
                   : pending.mode === "properties"
                     ? "Library information; this does not change the document or signature evidence."
-                    : "Enter a name."}
+                    : pending.mode === "createFolder"
+                      ? "Give your folder a name to organize documents and templates."
+                      : "Enter a name."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -480,13 +516,16 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
         >
           {needsText && (
             <label className="grid gap-1 text-sm font-semibold">
-              Name
+              {folderName ? "Folder name" : "Name"}
               <input
+                key={pending.mode}
                 autoFocus
                 className="field-input"
                 value={m.value}
                 onChange={(e) => m.setValue(e.target.value)}
                 maxLength={pending.mode === "rename" ? 160 : 100}
+                placeholder={folderName ? "e.g., Offer letters" : undefined}
+                disabled={m.busy}
                 required
               />
             </label>
@@ -545,6 +584,7 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
               Destination
               <select
                 className="field-input"
+                disabled={m.busy}
                 value={m.value}
                 onChange={(e) => m.setValue(e.target.value)}
               >
@@ -556,6 +596,29 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
                 ))}
               </select>
             </label>
+          )}
+          {moving && (
+            <button
+              type="button"
+              className="btn-quiet w-full justify-start"
+              disabled={m.busy}
+              onClick={() =>
+                m.open(
+                  pending.mode === "move" ? "moveToNewFolder" : "move",
+                  pending.items,
+                )
+              }
+            >
+              {pending.mode === "move" ? (
+                <>
+                  <FolderPlus className="size-4" /> Create new folder
+                </>
+              ) : (
+                <>
+                  <FolderInput className="size-4" /> Choose an existing folder
+                </>
+              )}
+            </button>
           )}
           {m.error && (
             <p role="alert" className="notice notice-danger">
@@ -584,7 +647,13 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
                 ? "Move to Trash"
                 : pending.mode === "deleteFolder"
                   ? "Delete folder"
-                  : "Save"}
+                  : pending.mode === "createFolder"
+                    ? "Create folder"
+                    : pending.mode === "moveToNewFolder"
+                      ? "Create and move"
+                      : pending.mode === "move"
+                        ? "Move"
+                        : "Save"}
             </ShellButton>
           </div>
         </form>

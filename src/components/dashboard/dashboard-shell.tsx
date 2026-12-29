@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CreateFolderButton,
   LibraryControls,
   useLibraryManager,
 } from "@/components/library/library-controls";
@@ -125,7 +126,11 @@ export function DashboardShell({
 
   return (
     <div className="space-y-5">
-      <DashboardDocumentsHeader view={view} views={views} />
+      <DashboardDocumentsHeader
+        view={view}
+        views={views}
+        folderAction={!isError && <CreateFolderButton manager={manager} />}
+      />
       {!isError && (
         <LibraryControls
           manager={manager}
