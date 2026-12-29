@@ -1,5 +1,21 @@
 export type LibraryView = "active" | "favorites" | "archive" | "trash";
-export type LibraryFolder = { id: string; name: string };
+export type LibraryFolder = {
+  id: string;
+  name: string;
+  parentId?: string | null;
+};
+export function folderPath(folders: LibraryFolder[], id: string) {
+  const byId = new Map(folders.map((folder) => [folder.id, folder]));
+  const path: LibraryFolder[] = [];
+  const seen = new Set<string>();
+  let folder = byId.get(id);
+  while (folder && !seen.has(folder.id)) {
+    seen.add(folder.id);
+    path.unshift(folder);
+    folder = byId.get(folder.parentId ?? "");
+  }
+  return path;
+}
 export type LibraryMeta = {
   libraryState?: "active" | "archive" | "trash";
   favorite?: boolean;

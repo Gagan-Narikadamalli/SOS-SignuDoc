@@ -35,6 +35,7 @@ export const libraryActionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("createFolder"),
+    parentId: identifier.optional(),
     name: z.string().trim().min(1).max(100),
   }),
   z.object({
@@ -58,7 +59,7 @@ export async function listLibraryFolders(
 ): Promise<LibraryFolder[]> {
   return queryMany<LibraryFolder>(
     db,
-    "SELECT id,name FROM library_folders WHERE user_id=$1 ORDER BY lower(name),id",
+    'SELECT id,name,parent_id AS "parentId" FROM library_folders WHERE user_id=$1 ORDER BY lower(name),id',
     [userId],
   );
 }
@@ -68,18 +69,26 @@ export async function changeLibrary(
   db: DbPool = getDb(),
 ) {
   return withTransaction(async (tx) => {
-    async function createFolder(name: string) {
+    async function createFolder(name: string, parentId?: string) {
+      if (parentId) {
+        const parent = await tx.query(
+          "SELECT id FROM library_folders WHERE id=$1 AND user_id=$2 FOR KEY SHARE",
+          [parentId, userId],
+        );
+        if (!parent.rowCount)
+          throw new LibraryError("Parent folder not found.", 404);
+      }
       const id = randomUUID();
       const r = await tx.query(
-        "INSERT INTO library_folders(id,user_id,name) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id",
-        [id, userId, name],
+        "INSERT INTO library_folders(id,user_id,name,parent_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id",
+        [id, userId, name, parentId ?? null],
       );
       if (!r.rowCount)
         throw new LibraryError("A folder with that name already exists.");
       return id;
     }
     if (input.action === "createFolder") {
-      return { id: await createFolder(input.name) };
+      return { id: await createFolder(input.name, input.parentId) };
     }
     if (input.action === "renameFolder") {
       try {
@@ -97,10 +106,14 @@ export async function changeLibrary(
     }
     if (input.action === "deleteFolder") {
       const locked = await tx.query(
-        "SELECT id FROM library_folders WHERE id=$1 AND user_id=$2 FOR UPDATE",
+        "SELECT id,parent_id FROM library_folders WHERE id=$1 AND user_id=$2 FOR UPDATE",
         [input.folderId, userId],
       );
       if (!locked.rowCount) throw new LibraryError("Folder not found.", 404);
+      await tx.query(
+        "UPDATE library_folders SET parent_id=$3 WHERE user_id=$1 AND parent_id=$2",
+        [userId, input.folderId, locked.rows[0].parent_id],
+      );
       // Removing a folder moves its contents to Unfiled, including archived/trashed items.
       await tx.query(
         "UPDATE envelopes SET folder_id=NULL WHERE user_id=$1 AND folder_id=$2",

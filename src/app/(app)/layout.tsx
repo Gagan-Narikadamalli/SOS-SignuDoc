@@ -1,3 +1,4 @@
+import { listLibraryFolders } from "@/lib/document-library";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
@@ -26,9 +27,10 @@ export default async function AuthenticatedAppLayout({
     redirect("/login");
   }
 
-  const [settings, isAdmin] = await Promise.all([
+  const [settings, isAdmin, folders] = await Promise.all([
     getSettings(),
     isAdminUser(session.user.id),
+    listLibraryFolders(session.user.id),
   ]);
 
   // The install requires two-step sign-in and this person has not set it
@@ -40,6 +42,7 @@ export default async function AuthenticatedAppLayout({
   return (
     <BrandingProvider branding={buildBranding(settings)}>
       <AppShell
+        folders={folders}
         isAdmin={isAdmin}
         hosted={settings.hosted}
         user={{

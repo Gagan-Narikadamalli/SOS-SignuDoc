@@ -344,3 +344,54 @@ test("archive leaves signing status unchanged, favorites and folder cleanup work
     1,
   );
 });
+test("nested folders stay private and deleting a parent preserves descendants", async () => {
+  const root = (
+    await changeLibrary(owner, { action: "createFolder", name: "Letters" }, db)
+  ).id!;
+  await assert.rejects(
+    changeLibrary(
+      other,
+      { action: "createFolder", name: "Foreign", parentId: root },
+      db,
+    ),
+    /not found/i,
+  );
+  const child = (
+    await changeLibrary(
+      owner,
+      { action: "createFolder", name: "Offers", parentId: root },
+      db,
+    )
+  ).id!;
+  const leaf = (
+    await changeLibrary(
+      owner,
+      { action: "createFolder", name: "January", parentId: child },
+      db,
+    )
+  ).id!;
+  await changeLibrary(
+    owner,
+    { action: "renameFolder", folderId: child, name: "Hiring" },
+    db,
+  );
+  const renamed = (await listLibraryFolders(owner, db)).find(
+    (f) => f.id === child,
+  );
+  assert.equal(renamed?.name, "Hiring");
+  assert.equal(renamed?.parentId, root);
+  await assert.rejects(
+    changeLibrary(other, { action: "deleteFolder", folderId: child }, db),
+    /not found/i,
+  );
+  await changeLibrary(owner, { action: "deleteFolder", folderId: child }, db);
+  assert.equal(
+    (await listLibraryFolders(owner, db)).find((f) => f.id === leaf)?.parentId,
+    root,
+  );
+  await changeLibrary(owner, { action: "deleteFolder", folderId: root }, db);
+  assert.equal(
+    (await listLibraryFolders(owner, db)).find((f) => f.id === leaf)?.parentId,
+    null,
+  );
+});

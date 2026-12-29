@@ -1,5 +1,7 @@
 "use client";
 
+import { FolderNavigation } from "@/components/library/folder-navigation";
+import type { LibraryFolder } from "@/lib/library-types";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -132,6 +134,7 @@ const createOptions: Nav[] = [
 ];
 
 type AppShellProps = {
+  folders?: LibraryFolder[];
   children: ReactNode;
   user: { email: string; name: string };
   isAdmin?: boolean;
@@ -139,6 +142,7 @@ type AppShellProps = {
 };
 
 export function AppShell({
+  folders = [],
   children,
   user,
   isAdmin = false,
@@ -330,6 +334,7 @@ export function AppShell({
             {!compact && <div className="workspace-nav-heading">Workspace</div>}
             {workspace.map((item) => navLink(item, compact, close))}
           </div>
+          {!compact && <FolderNavigation folders={folders} close={close} />}
           <div className="space-y-1 border-t border-(--border) pt-3">
             {!compact && (
               <div className="workspace-nav-heading">Document status</div>

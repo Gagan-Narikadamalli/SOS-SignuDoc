@@ -25,6 +25,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ShellButton } from "@/components/shared/form-shell";
 import {
   libraryViews,
+  folderPath,
   type LibraryFolder,
   type LibraryMeta,
   type LibraryView,
@@ -137,6 +138,7 @@ export function useLibraryManager(
           url.searchParams.delete("folder");
           url.searchParams.delete("page");
           router.replace(url.pathname + url.search);
+          router.refresh();
         } else router.refresh();
       } else router.refresh();
     } catch (e) {
@@ -231,7 +233,11 @@ export function useLibraryManager(
       case "moveToNewFolder":
         return perform({ action: "moveToNewFolder", kind, ids, name: value });
       case "createFolder":
-        return perform({ action: "createFolder", name: value });
+        return perform({
+          action: "createFolder",
+          name: value,
+          parentId: dialog.folder?.id,
+        });
       case "renameFolder":
         return perform({
           action: "renameFolder",
@@ -320,46 +326,26 @@ export function LibraryControls({
             </button>
           ))}
         </div>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
-          <label className="flex min-w-0 items-center gap-2 text-xs font-semibold text-(--secondary)">
-            <Folder aria-hidden="true" className="size-4 shrink-0" />
-            Folders
-            <select
-              aria-label="Filter by folder"
-              className="field-input w-auto min-w-0 max-w-44 sm:max-w-56"
-              value={folder}
-              onChange={(e) => onNavigate(view, e.target.value)}
-            >
-              <option value="">All folders</option>
-              <option value="unfiled">Unfiled</option>
-              {m.folders.map((f) => (
-                <option value={f.id} key={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {current && (
-            <>
-              <button
-                type="button"
-                className="btn-quiet"
-                aria-label="Rename folder"
-                onClick={() => m.open("renameFolder", [], current)}
-              >
-                <Pencil className="size-4" />
-              </button>
-              <button
-                type="button"
-                className="btn-quiet"
-                aria-label="Delete folder"
-                onClick={() => m.open("deleteFolder", [], current)}
-              >
-                <Trash2 className="size-4" />
-              </button>
-            </>
-          )}
-        </div>
+        {folder && (
+          <button
+            className="btn-quiet ml-auto min-w-0"
+            onClick={() => onNavigate(view, "")}
+            title="Clear folder filter"
+            type="button"
+          >
+            <Folder className="size-4 shrink-0" />
+            <span className="truncate">
+              {current
+                ? folderPath(m.folders, current.id)
+                    .map((f) => f.name)
+                    .join(" / ")
+                : folder === "unfiled"
+                  ? "Unfiled"
+                  : "Folder unavailable"}
+            </span>{" "}
+            ×
+          </button>
+        )}
       </div>
       {m.visible.length > 0 && (
         <div className="panel flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
@@ -452,7 +438,7 @@ export function LibraryControls({
   );
 }
 
-function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
+export function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
   const pending = m.dialog!;
   const title = {
     trash: "Move to Trash?",
@@ -460,7 +446,7 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
     moveToNewFolder: "Create folder and move",
     rename: "Rename " + m.kind,
     properties: "Document properties",
-    createFolder: "Create folder",
+    createFolder: pending.folder ? "Create subfolder" : "Create folder",
     renameFolder: "Rename folder",
     deleteFolder: "Delete folder?",
   }[pending.mode];
@@ -497,13 +483,15 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
               : pending.mode === "deleteFolder"
                 ? "“" +
                   pending.folder?.name +
-                  "” will be removed. Its contents will move to Unfiled."
+                  "” will be removed. Documents and templates will move to Unfiled. Subfolders will move up one level."
                 : moving
                   ? "Choose a destination for " + names + "."
                   : pending.mode === "properties"
                     ? "Library information; this does not change the document or signature evidence."
                     : pending.mode === "createFolder"
-                      ? "Give your folder a name to organize documents and templates."
+                      ? pending.folder
+                        ? "Inside “" + pending.folder.name + "”"
+                        : "Give your folder a name to organize documents and templates."
                       : "Enter a name."}
           </DialogDescription>
         </DialogHeader>
@@ -591,7 +579,9 @@ function LibraryDialog({ manager: m }: { manager: LibraryManager }) {
                 <option value="">Unfiled</option>
                 {m.folders.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {f.name}
+                    {folderPath(m.folders, f.id)
+                      .map((item) => item.name)
+                      .join(" / ")}
                   </option>
                 ))}
               </select>
